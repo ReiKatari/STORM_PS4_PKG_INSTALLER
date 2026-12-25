@@ -1,6 +1,6 @@
 # Package metadata
 TITLE       := STORM PS4 PKG INSTALLER
-VERSION     := 2.1.1
+VERSION     := 2.1.2
 TITLE_ID    := SPPI01313
 CONTENT_ID  := IV0000-SPPI01313_00-STORMPKGINSTALL0
 
@@ -10,7 +10,7 @@ TOOLCHAIN   := $(OO_PS4_TOOLCHAIN)
 PROJDIR     := storm
 INTDIR      := STORM_PKG/x64/Debug
 
-CPPFILES    := source/minimal_main.cpp source/Localization.cpp source/SystemInfo.cpp source/Graphics.cpp source/Installer.cpp source/HttpHelper.cpp source/WebServer.cpp source/JsonHelper.cpp source/ThreadHelper.cpp source/libjbc.cpp source/PkgUtils.cpp
+CPPFILES    := source/minimal_main.cpp source/UiRenderer.cpp source/Localization.cpp source/SystemInfo.cpp source/Graphics.cpp source/Installer.cpp source/HttpHelper.cpp source/WebServer.cpp source/JsonHelper.cpp source/ThreadHelper.cpp source/libjbc.cpp source/PkgUtils.cpp
 OBJS        := $(patsubst source/%.cpp, $(INTDIR)/%.o, $(CPPFILES))
 
 CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -O2 -funwind-tables -c -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include

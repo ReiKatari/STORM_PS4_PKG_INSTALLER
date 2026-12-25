@@ -11,7 +11,7 @@ static AppLanguage s_currentLanguage = AppLanguage::English;
 static const char* s_translations[6][STR_COUNT] = {
     // 0: Russian
     {
-        "STORM PS4 PKG INSTALLER 2.1.1",
+        "STORM PS4 PKG INSTALLER 2.1.2",
         "В СЕТИ",
         "ОФФЛАЙН",
         "ЗАВЕРШЕНО",
@@ -80,7 +80,7 @@ static const char* s_translations[6][STR_COUNT] = {
     },
     // 1: English
     {
-        "STORM PS4 PKG INSTALLER 2.1.1",
+        "STORM PS4 PKG INSTALLER 2.1.2",
         "ONLINE",
         "OFFLINE",
         "COMPLETED",
@@ -149,7 +149,7 @@ static const char* s_translations[6][STR_COUNT] = {
     },
     // 2: Deutsch
     {
-        "STORM PS4 PKG INSTALLER 2.1.1",
+        "STORM PS4 PKG INSTALLER 2.1.2",
         "ONLINE",
         "OFFLINE",
         "ABGESCHLOSSEN",
@@ -218,7 +218,7 @@ static const char* s_translations[6][STR_COUNT] = {
     },
     // 3: Français
     {
-        "STORM PS4 PKG INSTALLER 2.1.1",
+        "STORM PS4 PKG INSTALLER 2.1.2",
         "EN LIGNE",
         "HORS LIGNE",
         "TERMINÉ",
@@ -287,7 +287,7 @@ static const char* s_translations[6][STR_COUNT] = {
     },
     // 4: 简体中文
     {
-        "STORM PS4 PKG INSTALLER 2.1.1",
+        "STORM PS4 PKG INSTALLER 2.1.2",
         "在线",
         "离线",
         "已完成",
@@ -356,7 +356,7 @@ static const char* s_translations[6][STR_COUNT] = {
     },
     // 5: 日本語
     {
-        "STORM PS4 PKG INSTALLER 2.1.1",
+        "STORM PS4 PKG INSTALLER 2.1.2",
         "オンライン",
         "オフライン",
         "完了",

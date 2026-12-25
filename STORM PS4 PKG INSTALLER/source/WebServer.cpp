@@ -22,7 +22,7 @@
 #define MSG_NOSIGNAL 0
 #endif
 
-#define APP_VERSION "2.1.1"
+#define APP_VERSION "2.1.2"
 #define MAX_HTTP_BUF (64 * 1024)
 #define INSTALL_QUEUE_MAX 64
 #define MAX_ACTIVE_CONNS 8

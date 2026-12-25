@@ -265,7 +265,7 @@ static void CleanupOrphanedTempFiles(const char* tempDir) {
 
 bool Installer::Init() {
     int rc;
-    Log("Installer::Init() starting (STORM PS4 PKG INSTALLER 2.1.1)...");
+    Log("Installer::Init() starting (STORM PS4 PKG INSTALLER 2.1.2)...");
 
     // Non-fatal libjbc jailbreak: works smoothly on FW 5.05-11.00 and falls back gracefully
     // to GoldHEN / HEN already-elevated privileges on FW 12.00-14.05+.
@@ -952,7 +952,7 @@ int Installer::BuildAppDetailsJson(const char* titleId, char* outBuf, size_t buf
     if (appSize < 0) appSize = 0;
 
     int pos = snprintf(outBuf, bufSize,
-        "{\"revision\":\"2.1.1\",\"app\":{\"titleId\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"sizeBytes\":%llu},\"components\":[",
+        "{\"revision\":\"2.1.2\",\"app\":{\"titleId\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"sizeBytes\":%llu},\"components\":[",
         tid, escTitle, ver, (unsigned long long)appSize);
 
     // Base game
