@@ -20,6 +20,7 @@ bool WebServer_IsPkgFlowPortActive();
 bool WebServer_IsDiscoveryActive();
 
 void WebServer_SetLocalIp(const char* ip);
+bool WebServer_GetLastSender(char* ip, size_t len, int* port);
 void WebServer_Stop();
 bool WebServer_IsRunning();
 const char* WebServer_GetLastError();

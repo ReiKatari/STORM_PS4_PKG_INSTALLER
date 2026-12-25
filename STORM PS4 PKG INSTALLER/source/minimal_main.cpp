@@ -1,4 +1,4 @@
-// STORM PS4 PKG INSTALLER 2.0.0 - 60 FPS UI, Exact FW 3.55-14.05, UDP Beacon, Async Install Worker
+// STORM PS4 PKG INSTALLER 2.1.0 - 60 FPS UI, Exact FW 3.55-14.05, Live Temps, USB Browser, PC Catalog
 #include "../include/Graphics.h"
 #include "../include/Installer.h"
 #include "../include/WebServer.h"
@@ -10,8 +10,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <pthread.h>
 #include <orbis/libkernel.h>
 #include <orbis/Sysmodule.h>
 #include <orbis/Net.h>
@@ -24,7 +28,9 @@
 #include <map>
 
 #define PORT 12813
-#define APP_VER "2.0.0"
+#define APP_VER "2.1.0"
+#define MAX_USB_PKGS 256
+#define MAX_CATALOG_ITEMS 256
 
 static int logFd = -1;
 
@@ -90,6 +96,296 @@ static void* InstallWorkerThread(void* arg) {
         WebServer_ProcessInstallQueue();
         Thread_Sleep(50);
     }
+    return NULL;
+}
+
+struct UsbPkgEntry {
+    char path[512];
+    char name[128];
+    uint64_t size;
+};
+
+struct CatalogEntry {
+    char id[64];
+    char title[128];
+    char titleId[24];
+    char category[16];
+    uint64_t size;
+    char url[512];
+};
+
+static bool HasPkgExtension(const char* name) {
+    if (!name) return false;
+    size_t len = strlen(name);
+    if (len < 4) return false;
+    return (tolower((unsigned char)name[len - 4]) == '.' &&
+            tolower((unsigned char)name[len - 3]) == 'p' &&
+            tolower((unsigned char)name[len - 2]) == 'k' &&
+            tolower((unsigned char)name[len - 1]) == 'g');
+}
+
+static void ScanUsbDir(const char* dirPath, UsbPkgEntry* out, int* count, int maxCount, int depth) {
+    if (!dirPath || *count >= maxCount || depth > 1) return;
+    DIR* d = opendir(dirPath);
+    if (!d) return;
+    struct dirent* e;
+    while ((e = readdir(d)) != NULL && *count < maxCount) {
+        if (e->d_name[0] == '.') continue;
+        char fullPath[512];
+        snprintf(fullPath, sizeof(fullPath), "%s/%s", dirPath, e->d_name);
+        struct stat st;
+        if (stat(fullPath, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            if (depth == 0) ScanUsbDir(fullPath, out, count, maxCount, depth + 1);
+        } else if (S_ISREG(st.st_mode) && HasPkgExtension(e->d_name)) {
+            UsbPkgEntry* ent = &out[*count];
+            strncpy(ent->path, fullPath, sizeof(ent->path) - 1);
+            ent->path[sizeof(ent->path) - 1] = '\0';
+            strncpy(ent->name, e->d_name, sizeof(ent->name) - 1);
+            ent->name[sizeof(ent->name) - 1] = '\0';
+            ent->size = (st.st_size > 0) ? (uint64_t)st.st_size : 0;
+            (*count)++;
+        }
+    }
+    closedir(d);
+}
+
+static int ScanUsbPkgs(UsbPkgEntry* out, int maxCount) {
+    int count = 0;
+    ScanUsbDir("/mnt/usb0", out, &count, maxCount, 0);
+    ScanUsbDir("/mnt/usb1", out, &count, maxCount, 0);
+    Log("ScanUsbPkgs: found %d pkg files", count);
+    return count;
+}
+
+static void FormatSizeCompact(uint64_t bytes, char* out, size_t outSize) {
+    if (bytes == 0) snprintf(out, outSize, "-");
+    else if (bytes < 1024ULL * 1024) snprintf(out, outSize, "%.1f KB", (float)bytes / 1024.0f);
+    else if (bytes < 1024ULL * 1024 * 1024) snprintf(out, outSize, "%.1f MB", (float)bytes / (1024.0f * 1024.0f));
+    else snprintf(out, outSize, "%.2f GB", (float)bytes / (1024.0f * 1024.0f * 1024.0f));
+}
+
+// Lightweight C JSON field extractors for PC SENDER /api/catalog
+static bool CatExtractString(const char* obj, const char* key, char* out, size_t outSize) {
+    if (!obj || !key || !out || outSize < 2) return false;
+    out[0] = '\0';
+    char pat[64];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char* p = strstr(obj, pat);
+    if (!p) return false;
+    p += strlen(pat);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != ':') return false;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != '"') return false;
+    p++;
+    size_t o = 0;
+    while (*p && *p != '"' && o + 1 < outSize) {
+        if (*p == '\\' && p[1] == '/') { out[o++] = '/'; p += 2; }
+        else if (*p == '\\' && p[1] == '"') { out[o++] = '"'; p += 2; }
+        else if (*p == '\\' && p[1] == '\\') { out[o++] = '\\'; p += 2; }
+        else if (*p == '\\' && p[1] != '\0') { out[o++] = p[1]; p += 2; }
+        else { out[o++] = *p++; }
+    }
+    out[o] = '\0';
+    return o > 0;
+}
+
+static uint64_t CatExtractUInt64(const char* obj, const char* key) {
+    if (!obj || !key) return 0;
+    char pat[64];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char* p = strstr(obj, pat);
+    if (!p) return 0;
+    p += strlen(pat);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != ':') return 0;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == '"') p++;
+    if (*p < '0' || *p > '9') return 0;
+    return strtoull(p, NULL, 10);
+}
+
+static int ParseCatalogJson(const char* json, CatalogEntry* out, int maxCount) {
+    if (!json || !out || maxCount <= 0) return 0;
+    const char* arr = strchr(json, '[');
+    if (!arr) return 0;
+    const char* p = arr + 1;
+    int count = 0;
+
+    while (*p && count < maxCount) {
+        while (*p && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == ',')) p++;
+        if (*p == ']' || *p == '\0') break;
+        if (*p != '{') { p++; continue; }
+
+        const char* objStart = p;
+        int depth = 0;
+        bool inStr = false;
+        while (*p) {
+            if (inStr) {
+                if (*p == '\\' && p[1] != '\0') { p += 2; continue; }
+                if (*p == '"') inStr = false;
+            } else {
+                if (*p == '"') inStr = true;
+                else if (*p == '{') depth++;
+                else if (*p == '}') {
+                    depth--;
+                    if (depth == 0) { p++; break; }
+                }
+            }
+            p++;
+        }
+
+        size_t objLen = (size_t)(p - objStart);
+        if (objLen > 2 && objLen < 4096) {
+            char objBuf[4096];
+            memcpy(objBuf, objStart, objLen);
+            objBuf[objLen] = '\0';
+
+            CatalogEntry ent;
+            memset(&ent, 0, sizeof(ent));
+            CatExtractString(objBuf, "id", ent.id, sizeof(ent.id));
+            if (!CatExtractString(objBuf, "title", ent.title, sizeof(ent.title))) {
+                CatExtractString(objBuf, "name", ent.title, sizeof(ent.title));
+            }
+            if (!CatExtractString(objBuf, "titleId", ent.titleId, sizeof(ent.titleId))) {
+                CatExtractString(objBuf, "title_id", ent.titleId, sizeof(ent.titleId));
+            }
+            CatExtractString(objBuf, "category", ent.category, sizeof(ent.category));
+            if (ent.category[0] == '\0') strncpy(ent.category, "gd", sizeof(ent.category) - 1);
+            ent.size = CatExtractUInt64(objBuf, "size");
+            if (ent.size == 0) ent.size = CatExtractUInt64(objBuf, "sizeBytes");
+            if (ent.size == 0) ent.size = CatExtractUInt64(objBuf, "file_size");
+            CatExtractString(objBuf, "url", ent.url, sizeof(ent.url));
+
+            if (ent.url[0] != '\0' || ent.title[0] != '\0') {
+                if (ent.id[0] == '\0') snprintf(ent.id, sizeof(ent.id), "%d", count + 1);
+                if (ent.title[0] == '\0') strncpy(ent.title, ent.id, sizeof(ent.title) - 1);
+                if (ent.titleId[0] == '\0') strncpy(ent.titleId, "-", sizeof(ent.titleId) - 1);
+                out[count++] = ent;
+            }
+        }
+    }
+    return count;
+}
+
+static pthread_mutex_t s_catalogMutex = PTHREAD_MUTEX_INITIALIZER;
+static CatalogEntry* s_catalogItems = NULL;
+static int s_catalogCount = 0;
+static bool s_catalogFetching = false;
+static bool s_catalogConnected = false;
+static char s_catalogStatus[128] = {0};
+
+static void* CatalogFetchThread(void* arg) {
+    (void)arg;
+    char senderIp[32] = {0};
+    int senderPort = 0;
+    bool hasSender = WebServer_GetLastSender(senderIp, sizeof(senderIp), &senderPort);
+    if (!hasSender || senderPort <= 0) {
+        pthread_mutex_lock(&s_catalogMutex);
+        s_catalogConnected = false;
+        s_catalogCount = 0;
+        if (hasSender && senderPort <= 0) {
+            snprintf(s_catalogStatus, sizeof(s_catalogStatus), "SENDER %s (port?)", senderIp);
+        } else {
+            s_catalogStatus[0] = '\0';
+        }
+        s_catalogFetching = false;
+        pthread_mutex_unlock(&s_catalogMutex);
+        return NULL;
+    }
+
+    char url[160];
+    snprintf(url, sizeof(url), "http://%s:%d/api/catalog", senderIp, senderPort);
+    const int bufSize = 256 * 1024;
+    char* respBuf = (char*)malloc((size_t)bufSize);
+    CatalogEntry* tmp = (CatalogEntry*)malloc(sizeof(CatalogEntry) * MAX_CATALOG_ITEMS);
+    if (!respBuf || !tmp) {
+        if (respBuf) free(respBuf);
+        if (tmp) free(tmp);
+        pthread_mutex_lock(&s_catalogMutex);
+        s_catalogFetching = false;
+        pthread_mutex_unlock(&s_catalogMutex);
+        return NULL;
+    }
+
+    int got = HttpHelper_GetText(url, respBuf, bufSize);
+    Log("CatalogFetch: %s -> %d bytes", url, got);
+
+    pthread_mutex_lock(&s_catalogMutex);
+    s_catalogConnected = true;
+    if (got > 0) {
+        int parsed = ParseCatalogJson(respBuf, tmp, MAX_CATALOG_ITEMS);
+        if (s_catalogItems) memcpy(s_catalogItems, tmp, (size_t)parsed * sizeof(CatalogEntry));
+        s_catalogCount = parsed;
+        snprintf(s_catalogStatus, sizeof(s_catalogStatus), "%s:%d (%d)", senderIp, senderPort, parsed);
+    } else {
+        s_catalogCount = 0;
+        snprintf(s_catalogStatus, sizeof(s_catalogStatus), "%s:%d (err %d)", senderIp, senderPort, got);
+    }
+    s_catalogFetching = false;
+    pthread_mutex_unlock(&s_catalogMutex);
+
+    free(tmp);
+    free(respBuf);
+    return NULL;
+}
+
+static void StartCatalogFetch() {
+    pthread_mutex_lock(&s_catalogMutex);
+    if (s_catalogFetching) {
+        pthread_mutex_unlock(&s_catalogMutex);
+        return;
+    }
+    s_catalogFetching = true;
+    pthread_mutex_unlock(&s_catalogMutex);
+
+    pthread_t th;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 256 * 1024);
+    if (pthread_create(&th, &attr, CatalogFetchThread, NULL) != 0) {
+        pthread_mutex_lock(&s_catalogMutex);
+        s_catalogFetching = false;
+        pthread_mutex_unlock(&s_catalogMutex);
+    }
+    pthread_attr_destroy(&attr);
+}
+
+struct LocalInstallJob {
+    Installer* installer;
+    char path[512];
+    char name[128];
+};
+
+static void* UsbInstallThread(void* arg) {
+    LocalInstallJob* job = (LocalInstallJob*)arg;
+    int res = job->installer->InstallLocalPkg(job->path);
+    char msg[192];
+    if (res >= 0) snprintf(msg, sizeof(msg), "%s: %s", Loc(STR_COMPLETED), job->name);
+    else snprintf(msg, sizeof(msg), "%s (0x%X): %s", Loc(STR_ERROR), (unsigned int)res, job->name);
+    ShowNotification(msg);
+    free(job);
+    return NULL;
+}
+
+struct CatalogInstallJob {
+    Installer* installer;
+    char url[512];
+    char title[128];
+    uint64_t size;
+};
+
+static void* CatalogInstallThread(void* arg) {
+    CatalogInstallJob* job = (CatalogInstallJob*)arg;
+    int res = job->installer->Install(job->url, job->title, job->size);
+    char msg[192];
+    if (res >= 0) snprintf(msg, sizeof(msg), "#%d %s", res, job->title);
+    else snprintf(msg, sizeof(msg), "%s (0x%X): %s", Loc(STR_ERROR), (unsigned int)res, job->title);
+    ShowNotification(msg);
+    free(job);
     return NULL;
 }
 
@@ -252,23 +548,37 @@ int main() {
     Color colText = {248, 250, 252, 255};
     Color colMuted = {180, 169, 214, 255};
     Color colSuccess = {52, 211, 153, 255};
+    Color colAmber = {251, 191, 36, 255};
     Color colError = {251, 113, 133, 255};
     Color colRowBg = {26, 21, 50, 225};
     Color colRowSel = {46, 38, 82, 245};
     Color colTrack = {18, 14, 34, 255};
 
     InstallTask* tasks = new InstallTask[MAX_TASKS];
+    UsbPkgEntry* usbPkgs = new UsbPkgEntry[MAX_USB_PKGS];
+    s_catalogItems = new CatalogEntry[MAX_CATALOG_ITEMS];
+    CatalogEntry* catalogSnap = new CatalogEntry[MAX_CATALOG_ITEMS];
     std::map<int, PNG*> iconCache;
+
     StorageInfo userStorage;
     memset(&userStorage, 0, sizeof(userStorage));
     SystemInfo_GetStorage("/user", &userStorage);
 
+    StorageInfo allVolumes[MAX_STORAGE_VOLUMES];
+    int volumeCount = SystemInfo_GetAllVolumes(allVolumes, MAX_STORAGE_VOLUMES);
+    int cpuTempC = -1, socTempC = -1;
+    SystemInfo_GetTemperatures(&cpuTempC, &socTempC);
+
+    int usbCount = ScanUsbPkgs(usbPkgs, MAX_USB_PKGS);
+
     int frameID = 0;
-    int selectedRow = 0;
-    int scrollOffset = 0;
+    int activeTab = 0; // 0 = Queue, 1 = USB PKGs, 2 = PC Catalog
+    int selectedRows[3] = {0, 0, 0};
+    int scrollOffsets[3] = {0, 0, 0};
     const int rowsPerPage = 7;
     bool showMenu = false;
     int menuOption = 0;
+    const int menuCount = 5;
     bool showFullscreenIcon = false;
 
     uint32_t lastBtns = 0;
@@ -305,19 +615,49 @@ int main() {
         }
         if (frameID % 120 == 0) {
             SystemInfo_GetStorage("/user", &userStorage);
+            volumeCount = SystemInfo_GetAllVolumes(allVolumes, MAX_STORAGE_VOLUMES);
+            SystemInfo_GetTemperatures(&cpuTempC, &socTempC);
         }
+
+        // Copy catalog snapshot safely
+        int catCount = 0;
+        bool catFetching = false;
+        bool catConnected = false;
+        char catStatus[128] = {0};
+        pthread_mutex_lock(&s_catalogMutex);
+        catCount = s_catalogCount;
+        catFetching = s_catalogFetching;
+        catConnected = s_catalogConnected;
+        strncpy(catStatus, s_catalogStatus, sizeof(catStatus) - 1);
+        if (activeTab == 2 && catCount > 0) {
+            memcpy(catalogSnap, s_catalogItems, (size_t)catCount * sizeof(CatalogEntry));
+        }
+        pthread_mutex_unlock(&s_catalogMutex);
+
+        int itemCount = (activeTab == 0) ? taskCount : ((activeTab == 1) ? usbCount : catCount);
 
         if (showFullscreenIcon) {
             if (pressedEdges) showFullscreenIcon = false;
         } else if (showMenu) {
-            if (pressedEdges & ORBIS_PAD_BUTTON_UP) menuOption = (menuOption == 0) ? 1 : 0;
-            if (pressedEdges & ORBIS_PAD_BUTTON_DOWN) menuOption = (menuOption == 1) ? 0 : 1;
+            if (pressedEdges & ORBIS_PAD_BUTTON_UP) menuOption = (menuOption + menuCount - 1) % menuCount;
+            if (pressedEdges & ORBIS_PAD_BUTTON_DOWN) menuOption = (menuOption + 1) % menuCount;
             if (pressedEdges & ORBIS_PAD_BUTTON_CIRCLE) showMenu = false;
             if (pressedEdges & ORBIS_PAD_BUTTON_CROSS) {
-                if (menuOption == 0 && selectedRow < taskCount) {
-                    int tid = tasks[selectedRow].taskId;
-                    const char* st = tasks[selectedRow].status;
-                    if (strstr(st, "Downloading") || strstr(st, "Installing")) {
+                int sel = selectedRows[0];
+                if (menuOption == 0 && sel < taskCount) {
+                    int tid = tasks[sel].taskId;
+                    if (strstr(tasks[sel].status, "Paused")) installer->ResumeTask(tid);
+                    else installer->PauseTask(tid);
+                    taskCount = installer->GetTasks(tasks, MAX_TASKS);
+                } else if (menuOption == 1 && sel < taskCount) {
+                    int tid = tasks[sel].taskId;
+                    installer->StopTask(tid);
+                    ShowNotification(Loc(STR_TASK_STOPPED));
+                    taskCount = installer->GetTasks(tasks, MAX_TASKS);
+                } else if (menuOption == 2 && sel < taskCount) {
+                    int tid = tasks[sel].taskId;
+                    const char* st = tasks[sel].status;
+                    if (strstr(st, "Downloading") || strstr(st, "Installing") || strstr(st, "Paused")) {
                         installer->StopTask(tid);
                         ShowNotification(Loc(STR_TASK_STOPPED));
                     }
@@ -329,33 +669,126 @@ int main() {
                         iconCache.erase(it);
                     }
                     taskCount = installer->GetTasks(tasks, MAX_TASKS);
+                } else if (menuOption == 3) {
+                    int removed = installer->ClearFinishedTasks();
+                    taskCount = installer->GetTasks(tasks, MAX_TASKS);
+                    for (auto it = iconCache.begin(); it != iconCache.end(); ) {
+                        bool stillExists = false;
+                        for (int k = 0; k < taskCount; k++) {
+                            if (tasks[k].taskId == it->first) { stillExists = true; break; }
+                        }
+                        if (!stillExists) {
+                            if (it->second) delete it->second;
+                            it = iconCache.erase(it);
+                        } else {
+                            ++it;
+                        }
+                    }
+                    char cm[96];
+                    snprintf(cm, sizeof(cm), "%s: %d", Loc(STR_MENU_CLEAR_FINISHED), removed);
+                    ShowNotification(cm);
                 }
                 showMenu = false;
             }
         } else {
+            if (pressedEdges & ORBIS_PAD_BUTTON_L2) {
+                activeTab = (activeTab + 2) % 3;
+                if (activeTab == 1) usbCount = ScanUsbPkgs(usbPkgs, MAX_USB_PKGS);
+                else if (activeTab == 2) StartCatalogFetch();
+            } else if (pressedEdges & ORBIS_PAD_BUTTON_R2) {
+                activeTab = (activeTab + 1) % 3;
+                if (activeTab == 1) usbCount = ScanUsbPkgs(usbPkgs, MAX_USB_PKGS);
+                else if (activeTab == 2) StartCatalogFetch();
+            }
+
+            itemCount = (activeTab == 0) ? taskCount : ((activeTab == 1) ? usbCount : catCount);
+
             if (pressedEdges & ORBIS_PAD_BUTTON_DOWN) {
-                selectedRow++;
+                selectedRows[activeTab]++;
                 holdCounter = 0;
             } else if (heldNow & ORBIS_PAD_BUTTON_DOWN) {
-                if (++holdCounter > 18) { selectedRow++; holdCounter = 12; }
+                if (++holdCounter > 18) { selectedRows[activeTab]++; holdCounter = 12; }
             } else if (pressedEdges & ORBIS_PAD_BUTTON_UP) {
-                selectedRow--;
+                selectedRows[activeTab]--;
                 holdCounter = 0;
             } else if (heldNow & ORBIS_PAD_BUTTON_UP) {
-                if (++holdCounter > 18) { selectedRow--; holdCounter = 12; }
+                if (++holdCounter > 18) { selectedRows[activeTab]--; holdCounter = 12; }
             } else {
                 holdCounter = 0;
             }
 
-            if (pressedEdges & ORBIS_PAD_BUTTON_L1) selectedRow -= rowsPerPage;
-            if (pressedEdges & ORBIS_PAD_BUTTON_R1) selectedRow += rowsPerPage;
-            if ((pressedEdges & ORBIS_PAD_BUTTON_CROSS) && taskCount > 0) {
-                showMenu = true;
-                menuOption = 0;
+            if (pressedEdges & ORBIS_PAD_BUTTON_L1) selectedRows[activeTab] -= rowsPerPage;
+            if (pressedEdges & ORBIS_PAD_BUTTON_R1) selectedRows[activeTab] += rowsPerPage;
+
+            if (pressedEdges & ORBIS_PAD_BUTTON_CROSS) {
+                if (activeTab == 0 && taskCount > 0) {
+                    showMenu = true;
+                    menuOption = 0;
+                } else if (activeTab == 1 && usbCount > 0 && selectedRows[1] < usbCount) {
+                    LocalInstallJob* job = (LocalInstallJob*)malloc(sizeof(LocalInstallJob));
+                    if (job) {
+                        job->installer = installer;
+                        strncpy(job->path, usbPkgs[selectedRows[1]].path, sizeof(job->path) - 1);
+                        job->path[sizeof(job->path) - 1] = '\0';
+                        strncpy(job->name, usbPkgs[selectedRows[1]].name, sizeof(job->name) - 1);
+                        job->name[sizeof(job->name) - 1] = '\0';
+                        pthread_t th;
+                        pthread_attr_t attr;
+                        pthread_attr_init(&attr);
+                        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+                        pthread_attr_setstacksize(&attr, 256 * 1024);
+                        if (pthread_create(&th, &attr, UsbInstallThread, job) == 0) {
+                            char nm[192];
+                            snprintf(nm, sizeof(nm), "%s: %s", Loc(STR_INSTALLING), job->name);
+                            ShowNotification(nm);
+                            activeTab = 0;
+                        } else {
+                            free(job);
+                        }
+                        pthread_attr_destroy(&attr);
+                    }
+                } else if (activeTab == 2 && catCount > 0 && selectedRows[2] < catCount) {
+                    if (catalogSnap[selectedRows[2]].url[0] != '\0') {
+                        CatalogInstallJob* job = (CatalogInstallJob*)malloc(sizeof(CatalogInstallJob));
+                        if (job) {
+                            job->installer = installer;
+                            strncpy(job->url, catalogSnap[selectedRows[2]].url, sizeof(job->url) - 1);
+                            job->url[sizeof(job->url) - 1] = '\0';
+                            strncpy(job->title, catalogSnap[selectedRows[2]].title, sizeof(job->title) - 1);
+                            job->title[sizeof(job->title) - 1] = '\0';
+                            job->size = catalogSnap[selectedRows[2]].size;
+                            pthread_t th;
+                            pthread_attr_t attr;
+                            pthread_attr_init(&attr);
+                            pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+                            pthread_attr_setstacksize(&attr, 256 * 1024);
+                            if (pthread_create(&th, &attr, CatalogInstallThread, job) == 0) {
+                                char nm[192];
+                                snprintf(nm, sizeof(nm), "%s: %s", Loc(STR_PREPARING), job->title);
+                                ShowNotification(nm);
+                                activeTab = 0;
+                            } else {
+                                free(job);
+                            }
+                            pthread_attr_destroy(&attr);
+                        }
+                    }
+                }
             }
-            if ((pressedEdges & ORBIS_PAD_BUTTON_SQUARE) && taskCount > 0 && selectedRow < taskCount) {
-                showFullscreenIcon = true;
+
+            if (pressedEdges & ORBIS_PAD_BUTTON_SQUARE) {
+                if (activeTab == 0 && taskCount > 0 && selectedRows[0] < taskCount) {
+                    showFullscreenIcon = true;
+                } else if (activeTab == 1) {
+                    usbCount = ScanUsbPkgs(usbPkgs, MAX_USB_PKGS);
+                    char um[64];
+                    snprintf(um, sizeof(um), "USB PKG: %d", usbCount);
+                    ShowNotification(um);
+                } else if (activeTab == 2) {
+                    StartCatalogFetch();
+                }
             }
+
             if (pressedEdges & ORBIS_PAD_BUTTON_TRIANGLE) {
                 Localization_CycleLanguage();
                 char lm[128];
@@ -365,17 +798,19 @@ int main() {
         }
 
         if (taskCount > lastTaskCount) {
-            selectedRow = taskCount - 1;
+            selectedRows[0] = taskCount - 1;
         }
         lastTaskCount = taskCount;
 
-        if (taskCount == 0) selectedRow = 0;
-        else if (selectedRow < 0) selectedRow = 0;
-        else if (selectedRow >= taskCount) selectedRow = taskCount - 1;
-
-        if (selectedRow < scrollOffset) scrollOffset = selectedRow;
-        if (selectedRow >= scrollOffset + rowsPerPage) scrollOffset = selectedRow - rowsPerPage + 1;
-        if (scrollOffset < 0) scrollOffset = 0;
+        for (int t = 0; t < 3; t++) {
+            int cnt = (t == 0) ? taskCount : ((t == 1) ? usbCount : catCount);
+            if (cnt == 0) selectedRows[t] = 0;
+            else if (selectedRows[t] < 0) selectedRows[t] = 0;
+            else if (selectedRows[t] >= cnt) selectedRows[t] = cnt - 1;
+            if (selectedRows[t] < scrollOffsets[t]) scrollOffsets[t] = selectedRows[t];
+            if (selectedRows[t] >= scrollOffsets[t] + rowsPerPage) scrollOffsets[t] = selectedRows[t] - rowsPerPage + 1;
+            if (scrollOffsets[t] < 0) scrollOffsets[t] = 0;
+        }
 
         if (hasGraphics) {
             if (bgCache) scene->BlitBuffer(bgCache, FRAME_WIDTH, FRAME_HEIGHT);
@@ -385,7 +820,18 @@ int main() {
             scene->DrawRectangle(0, 0, FRAME_WIDTH, 115, colHeader);
             scene->DrawRectangle(0, 113, FRAME_WIDTH, 2, colCyan);
 
-            fontHeader->DrawText(scene, 48, 28, Loc(STR_APP_TITLE), colText);
+            fontHeader->DrawText(scene, 48, 24, Loc(STR_APP_TITLE), colText);
+
+            // Live APU/SoC Temperature Readout
+            char cpuBuf[16], socBuf[16], tempLine[64];
+            if (cpuTempC >= 0) snprintf(cpuBuf, sizeof(cpuBuf), "%dC", cpuTempC);
+            else strcpy(cpuBuf, "-");
+            if (socTempC >= 0) snprintf(socBuf, sizeof(socBuf), "%dC", socTempC);
+            else strcpy(socBuf, "-");
+            snprintf(tempLine, sizeof(tempLine), "APU %s / SoC %s", cpuBuf, socBuf);
+            int maxTemp = (cpuTempC > socTempC) ? cpuTempC : socTempC;
+            Color tempCol = (maxTemp < 0) ? colMuted : ((maxTemp < 75) ? colSuccess : ((maxTemp <= 80) ? colAmber : colError));
+            fontBold->DrawText(scene, 680, 32, tempLine, tempCol);
 
             const SystemModelInfo* sysInfo = SystemInfo_Get();
             char sysLine[160];
@@ -395,24 +841,31 @@ int main() {
 
             char langHint[64];
             snprintf(langHint, sizeof(langHint), "△ [%s] %s", Localization_GetLanguageCode(), Loc(STR_LANG_NAME));
-            fontSmall->DrawText(scene, 760, 76, langHint, colCyan);
+            fontSmall->DrawText(scene, 680, 76, langHint, colCyan);
 
             char statusLine[160];
             snprintf(statusLine, sizeof(statusLine), "%s : %d / %d / %d  |  %s",
                      ipAddr, PORT, WebServer_GetRpiPort(), WebServer_GetPkgFlowPort(),
                      s_serverRunning ? Loc(STR_ONLINE) : Loc(STR_OFFLINE));
-            fontBold->DrawText(scene, 1120, 32, statusLine, s_serverRunning ? colSuccess : colError);
+            fontBold->DrawText(scene, 1100, 32, statusLine, s_serverRunning ? colSuccess : colError);
 
-            char storageLine[160];
-            if (userStorage.available) {
-                snprintf(storageLine, sizeof(storageLine), "%s: %.1f GB %s %.1f GB",
-                         Loc(STR_STORAGE), userStorage.freeGB, Loc(STR_FREE_OF), userStorage.totalGB);
-            } else {
-                snprintf(storageLine, sizeof(storageLine), "%s: -", Loc(STR_STORAGE));
+            // Multi-volume storage badge (INT + EXT0 + USB0)
+            char volBadge[160] = {0};
+            int vbPos = 0;
+            for (int v = 0; v < volumeCount && vbPos + 40 < (int)sizeof(volBadge); v++) {
+                const char* label = "VOL";
+                if (strcmp(allVolumes[v].id, "user") == 0) label = "INT";
+                else if (strcmp(allVolumes[v].id, "ext0") == 0) label = "EXT0";
+                else if (strcmp(allVolumes[v].id, "usb0") == 0) label = "USB0";
+                else if (strcmp(allVolumes[v].id, "usb1") == 0) label = "USB1";
+                else continue;
+                vbPos += snprintf(volBadge + vbPos, sizeof(volBadge) - (size_t)vbPos,
+                                  "%s%s %.0fG", vbPos > 0 ? "  |  " : "", label, allVolumes[v].freeGB);
             }
-            fontSmall->DrawText(scene, 1120, 76, storageLine, userStorage.isLowSpace ? colError : colText);
+            if (volBadge[0] == '\0') snprintf(volBadge, sizeof(volBadge), "%s: -", Loc(STR_STORAGE));
+            fontSmall->DrawText(scene, 1100, 76, volBadge, userStorage.isLowSpace ? colError : colText);
 
-            // Gauge bar
+            // Gauge bar for internal /user free ratio
             int barX = 1610, barY = 78, barW = 200, barH = 12;
             scene->DrawRectangle(barX - 1, barY - 1, barW + 2, barH + 2, Color(139, 92, 246, 255));
             scene->DrawRectangle(barX, barY, barW, barH, colTrack);
@@ -425,8 +878,25 @@ int main() {
             snprintf(pctStr, sizeof(pctStr), "%d%%", userStorage.available ? (100 - userStorage.percentUsed) : 0);
             fontSmall->DrawText(scene, barX + barW + 10, 74, pctStr, colMuted);
 
+            // Tab bar (L2 / R2)
+            int tabY = 128, tabH = 44, tabW = 260, tabGap = 16;
+            const char* tabLabels[3] = { Loc(STR_TAB_QUEUE), Loc(STR_TAB_USB), Loc(STR_TAB_CATALOG) };
+            int tabCounts[3] = { taskCount, usbCount, catCount };
+            for (int t = 0; t < 3; t++) {
+                int tx = 48 + t * (tabW + tabGap);
+                bool active = (t == activeTab);
+                if (active) {
+                    scene->DrawRectangle(tx - 2, tabY - 2, tabW + 4, tabH + 4, colCyan);
+                }
+                scene->DrawRectangle(tx, tabY, tabW, tabH, active ? colRowSel : colRowBg);
+                char tl[96];
+                snprintf(tl, sizeof(tl), "%s (%d)", tabLabels[t], tabCounts[t]);
+                fontBold->DrawText(scene, tx + 20, tabY + 10, tl, active ? colText : colMuted);
+            }
+            fontSmall->DrawText(scene, 48 + 3 * (tabW + tabGap) + 12, tabY + 13, "L2 / R2", colMuted);
+
             // Table geometry
-            int tableX = 48, tableY = 175, tableW = 1824, rowH = 100;
+            int tableX = 48, tableY = 224, tableW = 1824, rowH = 88, rowGap = 8;
             int xID = tableX + 16;
             int xCAT = tableX + 120;
             int xICON = tableX + 218;
@@ -436,89 +906,157 @@ int main() {
             int xSTATUS = tableX + 1480;
             int xPROG = tableX + 1690;
 
-            uint64_t totalDoneBytes = 0, totalQueueBytes = 0;
-            int doneCount = 0, queueCount = 0;
-            for (int i = 0; i < taskCount; i++) {
-                if (strstr(tasks[i].status, "Completed") || strstr(tasks[i].status, "Installed")) {
-                    doneCount++; totalDoneBytes += tasks[i].totalSize;
-                } else {
-                    queueCount++; totalQueueBytes += tasks[i].totalSize;
+            if (activeTab == 0) {
+                uint64_t totalDoneBytes = 0, totalQueueBytes = 0;
+                int doneCount = 0, queueCount = 0;
+                for (int i = 0; i < taskCount; i++) {
+                    if (strstr(tasks[i].status, "Completed") || strstr(tasks[i].status, "Installed")) {
+                        doneCount++; totalDoneBytes += tasks[i].totalSize;
+                    } else {
+                        queueCount++; totalQueueBytes += tasks[i].totalSize;
+                    }
                 }
-            }
-            char qLine[96];
-            snprintf(qLine, sizeof(qLine), "%s: %d  |  %.2f GB", Loc(STR_PENDING), queueCount, (float)totalQueueBytes / (1024.0f * 1024.0f * 1024.0f));
-            fontBold->DrawText(scene, xID, tableY - 40, qLine, colCyan);
+                char qLine[96];
+                snprintf(qLine, sizeof(qLine), "%s: %d  |  %.2f GB", Loc(STR_PENDING), queueCount, (float)totalQueueBytes / (1024.0f * 1024.0f * 1024.0f));
+                fontBold->DrawText(scene, xID, tableY - 36, qLine, colCyan);
 
-            char dLine[96];
-            snprintf(dLine, sizeof(dLine), "%s: %d  |  %.2f GB", Loc(STR_COMPLETED), doneCount, (float)totalDoneBytes / (1024.0f * 1024.0f * 1024.0f));
-            fontBold->DrawText(scene, xSIZE, tableY - 40, dLine, colSuccess);
+                char dLine[96];
+                snprintf(dLine, sizeof(dLine), "%s: %d  |  %.2f GB", Loc(STR_COMPLETED), doneCount, (float)totalDoneBytes / (1024.0f * 1024.0f * 1024.0f));
+                fontBold->DrawText(scene, xSIZE, tableY - 36, dLine, colSuccess);
 
-            fontBold->DrawText(scene, xID, tableY, Loc(STR_COL_ID), colMuted);
-            fontBold->DrawText(scene, xCAT, tableY, Loc(STR_COL_CAT), colMuted);
-            fontBold->DrawText(scene, xICON, tableY, Loc(STR_COL_ICON), colMuted);
-            fontBold->DrawText(scene, xTITLE, tableY, Loc(STR_COL_TITLE), colMuted);
-            fontBold->DrawText(scene, xTITLEID, tableY, Loc(STR_COL_TITLE_ID), colMuted);
-            fontBold->DrawText(scene, xSIZE, tableY, Loc(STR_COL_SIZE), colMuted);
-            fontBold->DrawText(scene, xSTATUS, tableY, Loc(STR_COL_STATUS), colMuted);
-            fontBold->DrawText(scene, xPROG, tableY, Loc(STR_COL_PROGRESS), colMuted);
+                fontBold->DrawText(scene, xID, tableY, Loc(STR_COL_ID), colMuted);
+                fontBold->DrawText(scene, xCAT, tableY, Loc(STR_COL_CAT), colMuted);
+                fontBold->DrawText(scene, xICON, tableY, Loc(STR_COL_ICON), colMuted);
+                fontBold->DrawText(scene, xTITLE, tableY, Loc(STR_COL_TITLE), colMuted);
+                fontBold->DrawText(scene, xTITLEID, tableY, Loc(STR_COL_TITLE_ID), colMuted);
+                fontBold->DrawText(scene, xSIZE, tableY, Loc(STR_COL_SIZE), colMuted);
+                fontBold->DrawText(scene, xSTATUS, tableY, Loc(STR_COL_STATUS), colMuted);
+                fontBold->DrawText(scene, xPROG, tableY, Loc(STR_COL_PROGRESS), colMuted);
 
-            if (taskCount == 0) {
-                scene->DrawRectangle(tableX, tableY + 46, tableW, 120, colRowBg);
-                fontBold->DrawText(scene, tableX + 60, tableY + 90, Loc(STR_WAITING_PACKAGES), colMuted);
-            }
-
-            for (int i = scrollOffset; i < taskCount && i < scrollOffset + rowsPerPage; i++) {
-                int vis = i - scrollOffset;
-                int rowY = tableY + 42 + vis * (rowH + 8);
-                bool sel = (i == selectedRow);
-                if (sel) {
-                    scene->DrawRectangle(tableX - 3, rowY - 3, tableW + 6, rowH + 6, colAccent);
+                if (taskCount == 0) {
+                    scene->DrawRectangle(tableX, tableY + 42, tableW, 120, colRowBg);
+                    fontBold->DrawText(scene, tableX + 60, tableY + 88, Loc(STR_WAITING_PACKAGES), colMuted);
                 }
-                scene->DrawRectangle(tableX, rowY, tableW, rowH, sel ? colRowSel : colRowBg);
 
-                int tid = tasks[i].taskId;
-                if (iconCache.find(tid) == iconCache.end() && strlen(tasks[i].iconPath) > 0) {
-                    PNG* ic = new PNG(tasks[i].iconPath);
-                    if (ic && ic->data) iconCache[tid] = ic;
-                    else { if (ic) delete ic; iconCache[tid] = NULL; }
+                for (int i = scrollOffsets[0]; i < taskCount && i < scrollOffsets[0] + rowsPerPage; i++) {
+                    int vis = i - scrollOffsets[0];
+                    int rowY = tableY + 38 + vis * (rowH + rowGap);
+                    bool sel = (i == selectedRows[0]);
+                    if (sel) scene->DrawRectangle(tableX - 3, rowY - 3, tableW + 6, rowH + 6, colAccent);
+                    scene->DrawRectangle(tableX, rowY, tableW, rowH, sel ? colRowSel : colRowBg);
+
+                    int tid = tasks[i].taskId;
+                    if (iconCache.find(tid) == iconCache.end() && strlen(tasks[i].iconPath) > 0) {
+                        PNG* ic = new PNG(tasks[i].iconPath);
+                        if (ic && ic->data) iconCache[tid] = ic;
+                        else { if (ic) delete ic; iconCache[tid] = NULL; }
+                    }
+                    PNG* ic = iconCache[tid];
+                    if (ic) ic->Draw(scene, xICON, rowY + 6, 76, 76);
+                    else scene->DrawRectangle(xICON, rowY + 6, 76, 76, colTrack);
+
+                    char idStr[16];
+                    snprintf(idStr, sizeof(idStr), "#%d", tid);
+                    char szStr[32];
+                    FormatSizeCompact(tasks[i].totalSize, szStr, sizeof(szStr));
+                    char progStr[16];
+                    snprintf(progStr, sizeof(progStr), "%d%%", (int)(tasks[i].progress * 100.0f));
+
+                    const char* stTxt = tasks[i].status;
+                    Color stCol = colText;
+                    if (strstr(tasks[i].status, "Downloading")) { stTxt = Loc(STR_DOWNLOADING); stCol = colCyan; }
+                    else if (strstr(tasks[i].status, "Installing")) { stTxt = Loc(STR_INSTALLING); stCol = colAccent; }
+                    else if (strstr(tasks[i].status, "Paused")) { stTxt = "PAUSED"; stCol = colAmber; }
+                    else if (strstr(tasks[i].status, "Completed") || strstr(tasks[i].status, "Installed")) { stTxt = Loc(STR_COMPLETED); stCol = colSuccess; }
+                    else if (strstr(tasks[i].status, "Err") || strstr(tasks[i].status, "Error")) { stTxt = Loc(STR_ERROR); stCol = colError; }
+                    else if (strstr(tasks[i].status, "Preparing")) { stTxt = Loc(STR_PREPARING); stCol = colMuted; }
+
+                    SanitizeString(tasks[i].title);
+                    fontRegular->DrawText(scene, xID, rowY + 32, idStr, colText);
+                    fontRegular->DrawText(scene, xCAT, rowY + 32, LocCategory(tasks[i].category), colCyan);
+                    fontRegular->DrawText(scene, xTITLE, rowY + 32, tasks[i].title, colText);
+                    fontRegular->DrawText(scene, xTITLEID, rowY + 32, tasks[i].titleId, colMuted);
+                    fontRegular->DrawText(scene, xSIZE, rowY + 32, szStr, colText);
+                    fontRegular->DrawText(scene, xSTATUS, rowY + 32, stTxt, stCol);
+                    fontBold->DrawText(scene, xPROG, rowY + 32, progStr, stCol);
+
+                    int pBarW = tableW - 24;
+                    int pFill = (int)(pBarW * tasks[i].progress);
+                    scene->DrawRectangle(tableX + 12, rowY + rowH - 8, pBarW, 4, colTrack);
+                    if (pFill > 0) scene->DrawRectangle(tableX + 12, rowY + rowH - 8, pFill, 4, stCol);
                 }
-                PNG* ic = iconCache[tid];
-                if (ic) ic->Draw(scene, xICON, rowY + 8, 84, 84);
-                else scene->DrawRectangle(xICON, rowY + 8, 84, 84, colTrack);
+            } else if (activeTab == 1) {
+                fontBold->DrawText(scene, xID, tableY - 36, "/mnt/usb0  |  /mnt/usb1", colCyan);
+                fontBold->DrawText(scene, xID, tableY, Loc(STR_COL_ID), colMuted);
+                fontBold->DrawText(scene, xCAT, tableY, Loc(STR_COL_CAT), colMuted);
+                fontBold->DrawText(scene, xTITLE, tableY, Loc(STR_COL_TITLE), colMuted);
+                fontBold->DrawText(scene, xSIZE, tableY, Loc(STR_COL_SIZE), colMuted);
+                fontBold->DrawText(scene, xSTATUS, tableY, Loc(STR_MENU_INSTALL), colMuted);
 
-                char idStr[16];
-                snprintf(idStr, sizeof(idStr), "#%d", tid);
-                char szStr[32];
-                if (tasks[i].totalSize == 0) strcpy(szStr, "-");
-                else if (tasks[i].totalSize < 1024 * 1024) snprintf(szStr, sizeof(szStr), "%.1f KB", (float)tasks[i].totalSize / 1024.0f);
-                else if (tasks[i].totalSize < 1024ULL * 1024 * 1024) snprintf(szStr, sizeof(szStr), "%.1f MB", (float)tasks[i].totalSize / (1024.0f * 1024.0f));
-                else snprintf(szStr, sizeof(szStr), "%.2f GB", (float)tasks[i].totalSize / (1024.0f * 1024.0f * 1024.0f));
+                if (usbCount == 0) {
+                    scene->DrawRectangle(tableX, tableY + 42, tableW, 120, colRowBg);
+                    fontBold->DrawText(scene, tableX + 60, tableY + 88, Loc(STR_NO_USB_PKGS), colMuted);
+                }
 
-                char progStr[16];
-                snprintf(progStr, sizeof(progStr), "%d%%", (int)(tasks[i].progress * 100.0f));
+                for (int i = scrollOffsets[1]; i < usbCount && i < scrollOffsets[1] + rowsPerPage; i++) {
+                    int vis = i - scrollOffsets[1];
+                    int rowY = tableY + 38 + vis * (rowH + rowGap);
+                    bool sel = (i == selectedRows[1]);
+                    if (sel) scene->DrawRectangle(tableX - 3, rowY - 3, tableW + 6, rowH + 6, colAccent);
+                    scene->DrawRectangle(tableX, rowY, tableW, rowH, sel ? colRowSel : colRowBg);
 
-                const char* stTxt = tasks[i].status;
-                Color stCol = colText;
-                if (strstr(tasks[i].status, "Downloading")) { stTxt = Loc(STR_DOWNLOADING); stCol = colCyan; }
-                else if (strstr(tasks[i].status, "Installing")) { stTxt = Loc(STR_INSTALLING); stCol = colAccent; }
-                else if (strstr(tasks[i].status, "Completed") || strstr(tasks[i].status, "Installed")) { stTxt = Loc(STR_COMPLETED); stCol = colSuccess; }
-                else if (strstr(tasks[i].status, "Err") || strstr(tasks[i].status, "Error")) { stTxt = Loc(STR_ERROR); stCol = colError; }
-                else if (strstr(tasks[i].status, "Preparing")) { stTxt = Loc(STR_PREPARING); stCol = colMuted; }
+                    char idStr[16];
+                    snprintf(idStr, sizeof(idStr), "#%d", i + 1);
+                    char szStr[32];
+                    FormatSizeCompact(usbPkgs[i].size, szStr, sizeof(szStr));
+                    const char* drive = strstr(usbPkgs[i].path, "usb1") ? "USB1" : "USB0";
 
-                SanitizeString(tasks[i].title);
-                fontRegular->DrawText(scene, xID, rowY + 38, idStr, colText);
-                fontRegular->DrawText(scene, xCAT, rowY + 38, LocCategory(tasks[i].category), colCyan);
-                fontRegular->DrawText(scene, xTITLE, rowY + 38, tasks[i].title, colText);
-                fontRegular->DrawText(scene, xTITLEID, rowY + 38, tasks[i].titleId, colMuted);
-                fontRegular->DrawText(scene, xSIZE, rowY + 38, szStr, colText);
-                fontRegular->DrawText(scene, xSTATUS, rowY + 38, stTxt, stCol);
-                fontBold->DrawText(scene, xPROG, rowY + 38, progStr, stCol);
+                    fontRegular->DrawText(scene, xID, rowY + 32, idStr, colText);
+                    fontRegular->DrawText(scene, xCAT, rowY + 32, drive, colCyan);
+                    fontRegular->DrawText(scene, xTITLE, rowY + 32, usbPkgs[i].name, colText);
+                    fontRegular->DrawText(scene, xSIZE, rowY + 32, szStr, colText);
+                    fontBold->DrawText(scene, xSTATUS, rowY + 32, sel ? "X - INSTALL" : "PKG", sel ? colSuccess : colMuted);
+                }
+            } else {
+                char headInfo[192];
+                if (catFetching) snprintf(headInfo, sizeof(headInfo), "Loading PC Catalog...");
+                else if (catStatus[0]) snprintf(headInfo, sizeof(headInfo), "SENDER: %s", catStatus);
+                else snprintf(headInfo, sizeof(headInfo), "%s", Loc(STR_CONNECT_SENDER));
+                fontBold->DrawText(scene, xID, tableY - 36, headInfo, catConnected ? colCyan : colAmber);
 
-                // Inline bottom progress bar inside row
-                int pBarW = tableW - 24;
-                int pFill = (int)(pBarW * tasks[i].progress);
-                scene->DrawRectangle(tableX + 12, rowY + rowH - 8, pBarW, 4, colTrack);
-                if (pFill > 0) scene->DrawRectangle(tableX + 12, rowY + rowH - 8, pFill, 4, stCol);
+                fontBold->DrawText(scene, xID, tableY, Loc(STR_COL_ID), colMuted);
+                fontBold->DrawText(scene, xCAT, tableY, Loc(STR_COL_CAT), colMuted);
+                fontBold->DrawText(scene, xTITLE, tableY, Loc(STR_COL_TITLE), colMuted);
+                fontBold->DrawText(scene, xTITLEID, tableY, Loc(STR_COL_TITLE_ID), colMuted);
+                fontBold->DrawText(scene, xSIZE, tableY, Loc(STR_COL_SIZE), colMuted);
+                fontBold->DrawText(scene, xSTATUS, tableY, Loc(STR_MENU_INSTALL), colMuted);
+
+                if (catCount == 0) {
+                    scene->DrawRectangle(tableX, tableY + 42, tableW, 120, colRowBg);
+                    fontBold->DrawText(scene, tableX + 60, tableY + 88,
+                                       catConnected ? (catFetching ? "Loading..." : Loc(STR_WAITING_PACKAGES)) : Loc(STR_CONNECT_SENDER),
+                                       colMuted);
+                }
+
+                for (int i = scrollOffsets[2]; i < catCount && i < scrollOffsets[2] + rowsPerPage; i++) {
+                    int vis = i - scrollOffsets[2];
+                    int rowY = tableY + 38 + vis * (rowH + rowGap);
+                    bool sel = (i == selectedRows[2]);
+                    if (sel) scene->DrawRectangle(tableX - 3, rowY - 3, tableW + 6, rowH + 6, colAccent);
+                    scene->DrawRectangle(tableX, rowY, tableW, rowH, sel ? colRowSel : colRowBg);
+
+                    char idStr[16];
+                    snprintf(idStr, sizeof(idStr), "#%d", i + 1);
+                    char szStr[32];
+                    FormatSizeCompact(catalogSnap[i].size, szStr, sizeof(szStr));
+
+                    fontRegular->DrawText(scene, xID, rowY + 32, idStr, colText);
+                    fontRegular->DrawText(scene, xCAT, rowY + 32, LocCategory(catalogSnap[i].category), colCyan);
+                    fontRegular->DrawText(scene, xTITLE, rowY + 32, catalogSnap[i].title, colText);
+                    fontRegular->DrawText(scene, xTITLEID, rowY + 32, catalogSnap[i].titleId, colMuted);
+                    fontRegular->DrawText(scene, xSIZE, rowY + 32, szStr, colText);
+                    fontBold->DrawText(scene, xSTATUS, rowY + 32, sel ? "X - QUEUE" : "REMOTE", sel ? colSuccess : colMuted);
+                }
             }
 
             // Bottom control hint bar
@@ -527,19 +1065,28 @@ int main() {
 
             if (showMenu) {
                 scene->DrawRectangle(0, 0, FRAME_WIDTH, FRAME_HEIGHT, Color(0, 0, 0, 165));
-                int mx = 660, my = 390, mw = 600, mh = 260;
+                int mx = 640, my = 290, mw = 640, mh = 448;
                 scene->DrawRectangle(mx - 2, my - 2, mw + 4, mh + 4, colAccent);
                 scene->DrawRectangle(mx, my, mw, mh, colHeader);
-                fontBold->DrawText(scene, mx + 36, my + 28, Loc(STR_MENU_MANAGE), colCyan);
-                scene->DrawRectangle(mx + 32, my + 88, mw - 64, 58, menuOption == 0 ? colAccent : colRowBg);
-                fontRegular->DrawText(scene, mx + 56, my + 104, Loc(STR_MENU_DELETE), colText);
-                scene->DrawRectangle(mx + 32, my + 162, mw - 64, 58, menuOption == 1 ? colAccent : colRowBg);
-                fontRegular->DrawText(scene, mx + 56, my + 178, Loc(STR_MENU_BACK), colText);
+                fontBold->DrawText(scene, mx + 36, my + 24, Loc(STR_MENU_MANAGE), colCyan);
+
+                const char* opts[5] = {
+                    Loc(STR_MENU_PAUSE_RESUME),
+                    Loc(STR_MENU_STOP),
+                    Loc(STR_MENU_REMOVE),
+                    Loc(STR_MENU_CLEAR_FINISHED),
+                    Loc(STR_MENU_BACK)
+                };
+                for (int m = 0; m < menuCount; m++) {
+                    int oy = my + 78 + m * 68;
+                    scene->DrawRectangle(mx + 32, oy, mw - 64, 56, menuOption == m ? colAccent : colRowBg);
+                    fontRegular->DrawText(scene, mx + 56, oy + 16, opts[m], colText);
+                }
             }
 
-            if (showFullscreenIcon && selectedRow < taskCount) {
+            if (showFullscreenIcon && activeTab == 0 && selectedRows[0] < taskCount) {
                 scene->DrawRectangle(0, 0, FRAME_WIDTH, FRAME_HEIGHT, Color(0, 0, 0, 215));
-                PNG* ic = iconCache[tasks[selectedRow].taskId];
+                PNG* ic = iconCache[tasks[selectedRows[0]].taskId];
                 if (ic) ic->Draw(scene, (FRAME_WIDTH - 512) / 2, (FRAME_HEIGHT - 512) / 2 - 20, 512, 512);
                 else fontBold->DrawText(scene, 820, 520, Loc(STR_NO_ICON), colMuted);
                 fontSmall->DrawText(scene, 740, 820, Loc(STR_HELP_CLOSE), colMuted);
@@ -559,6 +1106,10 @@ int main() {
     if (workerThreadId >= 0) Thread_Join(workerThreadId);
     for (auto& kv : iconCache) { if (kv.second) delete kv.second; }
     if (bgCache) free(bgCache);
+    delete[] catalogSnap;
+    delete[] s_catalogItems;
+    s_catalogItems = NULL;
+    delete[] usbPkgs;
     delete[] tasks;
     delete fontHeader; delete fontBold; delete fontRegular; delete fontSmall;
     delete scene;

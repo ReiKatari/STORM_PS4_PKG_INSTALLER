@@ -8,24 +8,45 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <limits.h>
+#include <orbis/libkernel.h>
 
-// Exact 64-byte OrbisKernelSwVersion struct (FreeBSD/Orbis OS ABI)
-// Fixes critical stack buffer overflow caused by passing uint32_t* previously.
-struct OrbisKernelSwVersion {
-    uint64_t size;
-    char version_string[0x1c];
-    uint32_t version;
-    uint32_t pad;
-};
+// Uses SDK OrbisKernelSwVersion (Size, VersionString, Version) from <orbis/libkernel.h>
 
 typedef int (*statvfs_t)(const char*, struct statvfs*);
 typedef int (*sceKernelIsNeoMode_t)();
 typedef int (*sceKernelGetSystemSwVersion_t)(OrbisKernelSwVersion*);
+typedef int (*sceKernelGetCpuTemperature_t)(int*);
+typedef int (*sceKernelGetSocSensorTemperature_t)(int, int*);
 typedef int (*sysctlbyname_t)(const char*, void*, size_t*, const void*, size_t);
 
 static statvfs_t s_pfnStatvfs = NULL;
+static sceKernelGetCpuTemperature_t s_pfnCpuTemp = NULL;
+static sceKernelGetSocSensorTemperature_t s_pfnSocTemp = NULL;
+static bool s_tempSymsResolved = false;
 static SystemModelInfo s_modelInfo;
 static bool s_modelInfoInited = false;
+
+static void ResolveTemperatureSymbols() {
+    if (s_tempSymsResolved) return;
+    s_pfnCpuTemp = (sceKernelGetCpuTemperature_t)dlsym(RTLD_DEFAULT, "sceKernelGetCpuTemperature");
+    s_pfnSocTemp = (sceKernelGetSocSensorTemperature_t)dlsym(RTLD_DEFAULT, "sceKernelGetSocSensorTemperature");
+    if (!s_pfnCpuTemp || !s_pfnSocTemp) {
+        int libk = sceKernelLoadStartModule("/system/common/lib/libkernel.sprx", 0, NULL, 0, NULL, NULL);
+        if (libk >= 0) {
+            void* sym = NULL;
+            if (!s_pfnCpuTemp && sceKernelDlsym(libk, "sceKernelGetCpuTemperature", &sym) == 0 && sym) {
+                s_pfnCpuTemp = (sceKernelGetCpuTemperature_t)sym;
+            }
+            sym = NULL;
+            if (!s_pfnSocTemp && sceKernelDlsym(libk, "sceKernelGetSocSensorTemperature", &sym) == 0 && sym) {
+                s_pfnSocTemp = (sceKernelGetSocSensorTemperature_t)sym;
+            }
+        }
+    }
+    s_tempSymsResolved = true;
+    Log("SystemInfo: temp syms cpu=%p soc=%p", (void*)s_pfnCpuTemp, (void*)s_pfnSocTemp);
+}
 
 // Parse " 09.000.000" -> "9.00", " 11.000.000" -> "11.00", " 14.050.000" -> "14.05"
 static bool ParseVersionString(const char* raw, char* out, size_t outLen) {
@@ -133,19 +154,19 @@ void SystemInfo_Init() {
     bool fwOk = false;
     OrbisKernelSwVersion sw;
     memset(&sw, 0, sizeof(sw));
-    sw.size = sizeof(OrbisKernelSwVersion);
+    sw.Size = sizeof(OrbisKernelSwVersion);
 
     sceKernelGetSystemSwVersion_t fnSwVer =
         (sceKernelGetSystemSwVersion_t)dlsym(RTLD_DEFAULT, "sceKernelGetSystemSwVersion");
     if (fnSwVer) {
         int ret = fnSwVer(&sw);
         Log("SystemInfo: sceKernelGetSystemSwVersion ret=0x%08X str='%s' ver=0x%08X",
-            ret, sw.version_string, sw.version);
+            ret, sw.VersionString, sw.Version);
         if (ret == 0) {
-            s_modelInfo.firmwareRaw = sw.version;
-            if (ParseVersionString(sw.version_string, s_modelInfo.firmwareStr, sizeof(s_modelInfo.firmwareStr))) {
+            s_modelInfo.firmwareRaw = sw.Version;
+            if (ParseVersionString(sw.VersionString, s_modelInfo.firmwareStr, sizeof(s_modelInfo.firmwareStr))) {
                 fwOk = true;
-            } else if (FormatBcdVersion(sw.version, s_modelInfo.firmwareStr, sizeof(s_modelInfo.firmwareStr))) {
+            } else if (FormatBcdVersion(sw.Version, s_modelInfo.firmwareStr, sizeof(s_modelInfo.firmwareStr))) {
                 fwOk = true;
             }
         }
@@ -172,14 +193,48 @@ void SystemInfo_Init() {
     // 3. Dynamic GoldHEN / HEN detection
     DetectHenInfo(&s_modelInfo);
 
+    // 4. Temperature sensors (initialized to -1, polled dynamically)
+    s_modelInfo.cpuTempC = -1;
+    s_modelInfo.socTempC = -1;
     s_modelInfoInited = true;
-    Log("SystemInfo: Model=%s, FW=%s, HEN=%s %s",
-        s_modelInfo.modelName, s_modelInfo.firmwareStr, s_modelInfo.henName, s_modelInfo.henVersion);
+
+    int cpuT = -1, socT = -1;
+    SystemInfo_GetTemperatures(&cpuT, &socT);
+
+    Log("SystemInfo: Model=%s, FW=%s, HEN=%s %s, CPU=%dC, SoC=%dC",
+        s_modelInfo.modelName, s_modelInfo.firmwareStr, s_modelInfo.henName, s_modelInfo.henVersion,
+        s_modelInfo.cpuTempC, s_modelInfo.socTempC);
 }
 
 const SystemModelInfo* SystemInfo_Get() {
     if (!s_modelInfoInited) SystemInfo_Init();
     return &s_modelInfo;
+}
+
+bool SystemInfo_GetTemperatures(int* outCpuC, int* outSocC) {
+    if (!s_modelInfoInited) SystemInfo_Init();
+    ResolveTemperatureSymbols();
+
+    int cpuC = -1;
+    int socC = -1;
+    if (s_pfnCpuTemp) {
+        int val = -1;
+        if (s_pfnCpuTemp(&val) == 0 && val > 0 && val < 130) {
+            cpuC = val;
+        }
+    }
+    if (s_pfnSocTemp) {
+        int val = -1;
+        if (s_pfnSocTemp(0, &val) == 0 && val > 0 && val < 130) {
+            socC = val;
+        }
+    }
+
+    s_modelInfo.cpuTempC = cpuC;
+    s_modelInfo.socTempC = socC;
+    if (outCpuC) *outCpuC = cpuC;
+    if (outSocC) *outSocC = socC;
+    return (cpuC >= 0 || socC >= 0);
 }
 
 bool SystemInfo_GetStorage(const char* path, StorageInfo* outInfo) {
@@ -234,6 +289,30 @@ int SystemInfo_GetAllVolumes(StorageInfo* outVolumes, int maxVolumes) {
         }
     }
     return count;
+}
+
+const char* SystemInfo_GetDefaultInstallVolume() {
+    StorageInfo ext;
+    if (SystemInfo_GetStorage("/mnt/ext0", &ext) && ext.available && ext.freeBytes > (2ULL * 1024 * 1024 * 1024)) {
+        return "/mnt/ext0";
+    }
+    return "/user";
+}
+
+bool SystemInfo_HasDoubleSpace(uint64_t requiredBytes) {
+    if (requiredBytes == 0) return true;
+    if (requiredBytes > (UINT64_MAX / 2ULL)) return false;
+    uint64_t needed = requiredBytes * 2ULL;
+
+    StorageInfo info;
+    if (SystemInfo_GetStorage("/user", &info) && info.available && info.freeBytes >= needed) {
+        return true;
+    }
+    StorageInfo ext;
+    if (SystemInfo_GetStorage("/mnt/ext0", &ext) && ext.available && ext.freeBytes >= needed) {
+        return true;
+    }
+    return false;
 }
 
 bool SystemInfo_CheckHasEnoughSpace(uint64_t requiredBytes, uint64_t safetyMargin) {

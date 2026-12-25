@@ -23,6 +23,10 @@ bool HttpHelper_DownloadRange(const char* url, int64_t offset, int size, void* b
 // Download file from URL to local path
 bool HttpHelper_DownloadFile(const char* url, const char* localPath);
 
+// Fetch text/JSON response via HTTP GET (3s timeout, null-terminated)
+// Returns number of bytes read, or negative error code
+int HttpHelper_GetText(const char* url, char* outBuf, int maxLen);
+
 // Extract Content ID from PKG header (offset 0x40, 36 bytes)
 // Returns true if extracted successfully
 bool HttpHelper_ExtractPkgInfo(const char* url, char* outContentId, int idMaxLen, 

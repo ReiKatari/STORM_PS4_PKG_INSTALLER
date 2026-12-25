@@ -24,6 +24,7 @@ struct AppInfo {
     char category[8];
     char storage[16];
     uint64_t size;
+    bool hasPatch;
 };
 
 class Installer {
@@ -55,19 +56,27 @@ public:
     void Term();
 
     // Synchronous install (kept for direct callers)
-    int Install(const char* url, const char* title, uint64_t senderSize = 0);
+    int Install(const char* url, const char* title, uint64_t senderSize = 0, bool overwrite = false);
+
+    // Direct local USB/HDD PKG install via sceAppInstUtilAppInstallPkg
+    int InstallLocalPkg(const char* localPath);
 
     // Non-blocking async install (reserve slot in <1ms, execute I/O on worker thread)
-    int ReserveInstallSlot(const char* url, const char* defaultTitle, uint64_t senderSize);
-    int ProcessReservedInstall(int reservedTaskId, const char* url, const char* defaultTitle, uint64_t senderSize);
+    int ReserveInstallSlot(const char* url, const char* defaultTitle, uint64_t senderSize, bool overwrite = false);
+    int ProcessReservedInstall(int reservedTaskId, const char* url, const char* defaultTitle, uint64_t senderSize, bool overwrite = false);
 
     // Task management - RPI + STORM compatible API
     int PauseTask(int taskId);
     int ResumeTask(int taskId);
     int StopTask(int taskId);
     int UnregisterTask(int taskId);
+    int ClearFinishedTasks();
     int FindTaskByContentId(const char* contentId);
     int FindTaskByUrl(const char* url);
+
+    // App launch and kill via libSceLncUtil (dynamically resolved)
+    int LaunchApp(const char* titleId);
+    int KillApp(const char* titleId);
 
     int GetTasks(InstallTask* outTasks, int maxTasks);
     bool GetTaskProgress(int taskId, InstallTask* outTask);

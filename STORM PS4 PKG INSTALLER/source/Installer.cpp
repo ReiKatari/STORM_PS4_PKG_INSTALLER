@@ -16,6 +16,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <ctype.h>
+#include <dlfcn.h>
 
 static const char* strcasestr_custom(const char* haystack, const char* needle) {
     if (!haystack || !needle) return NULL;
@@ -75,6 +76,59 @@ extern "C" {
 }
 
 static bool s_appInstUtilInitialized = false;
+
+struct LncAppParam {
+    uint32_t size;
+    int32_t userId;
+    uint32_t appOpt;
+    uint64_t crashReport;
+    uint32_t checkFlag;
+};
+
+typedef int (*sceLncUtilInitialize_t)();
+typedef int (*sceLncUtilLaunchApp_t)(const char* titleId, const char* argv[], LncAppParam* param);
+typedef int (*sceLncUtilGetAppId_t)(const char* titleId);
+typedef int (*sceLncUtilKillApp_t)(int appId);
+typedef int (*sceLncUtilForceKillApp_t)(int appId);
+
+static pthread_mutex_t s_lncMutex = PTHREAD_MUTEX_INITIALIZER;
+static bool s_lncResolved = false;
+static bool s_lncInitialized = false;
+static sceLncUtilInitialize_t s_fnLncInit = NULL;
+static sceLncUtilLaunchApp_t s_fnLncLaunchApp = NULL;
+static sceLncUtilGetAppId_t s_fnLncGetAppId = NULL;
+static sceLncUtilKillApp_t s_fnLncKillApp = NULL;
+static sceLncUtilForceKillApp_t s_fnLncForceKillApp = NULL;
+
+static void* ResolveLncSymbol(int mod, const char* name) {
+    void* sym = NULL;
+    if (mod >= 0 && sceKernelDlsym(mod, name, &sym) == 0 && sym) {
+        return sym;
+    }
+    return dlsym(RTLD_DEFAULT, name);
+}
+
+static bool EnsureLncUtil() {
+    pthread_mutex_lock(&s_lncMutex);
+    if (!s_lncResolved) {
+        int mod = sceKernelLoadStartModule("/system/common/lib/libSceLncUtil.sprx", 0, NULL, 0, NULL, NULL);
+        Log("EnsureLncUtil: load libSceLncUtil.sprx = 0x%08X", mod);
+        s_fnLncInit = (sceLncUtilInitialize_t)ResolveLncSymbol(mod, "sceLncUtilInitialize");
+        s_fnLncLaunchApp = (sceLncUtilLaunchApp_t)ResolveLncSymbol(mod, "sceLncUtilLaunchApp");
+        s_fnLncGetAppId = (sceLncUtilGetAppId_t)ResolveLncSymbol(mod, "sceLncUtilGetAppId");
+        s_fnLncKillApp = (sceLncUtilKillApp_t)ResolveLncSymbol(mod, "sceLncUtilKillApp");
+        s_fnLncForceKillApp = (sceLncUtilForceKillApp_t)ResolveLncSymbol(mod, "sceLncUtilForceKillApp");
+        s_lncResolved = true;
+    }
+    if (!s_lncInitialized && s_fnLncInit) {
+        int rc = s_fnLncInit();
+        Log("EnsureLncUtil: sceLncUtilInitialize = 0x%08X", rc);
+        s_lncInitialized = true;
+    }
+    bool ready = (s_fnLncLaunchApp != NULL || s_fnLncGetAppId != NULL);
+    pthread_mutex_unlock(&s_lncMutex);
+    return ready;
+}
 
 static bool InitAppInstUtil() {
     if (s_appInstUtilInitialized) return true;
@@ -191,7 +245,7 @@ Installer::~Installer() {
 
 bool Installer::Init() {
     int rc;
-    Log("Installer::Init() starting (STORM PS4 PKG INSTALLER 2.0.0)...");
+    Log("Installer::Init() starting (STORM PS4 PKG INSTALLER 2.1.0)...");
 
     // Non-fatal libjbc jailbreak: works smoothly on FW 5.05-11.00 and falls back gracefully
     // to GoldHEN / HEN already-elevated privileges on FW 12.00-14.05+.
@@ -293,7 +347,7 @@ void Installer::RemoveSlotLocked(int taskId) {
     }
 }
 
-int Installer::ReserveInstallSlot(const char* url, const char* defaultTitle, uint64_t senderSize) {
+int Installer::ReserveInstallSlot(const char* url, const char* defaultTitle, uint64_t senderSize, bool overwrite) {
     if (!url || !initialized || strlen(url) > 2040) return -1;
 
     pthread_mutex_lock(&mutex);
@@ -302,11 +356,13 @@ int Installer::ReserveInstallSlot(const char* url, const char* defaultTitle, uin
         return -2;
     }
 
-    for (int i = 0; i < activeTaskCount; i++) {
-        if (taskUrls[i] && strcmp(taskUrls[i], url) == 0) {
-            int existingId = activeTaskIds[i];
-            pthread_mutex_unlock(&mutex);
-            return existingId;
+    if (!overwrite) {
+        for (int i = 0; i < activeTaskCount; i++) {
+            if (taskUrls[i] && strcmp(taskUrls[i], url) == 0) {
+                int existingId = activeTaskIds[i];
+                pthread_mutex_unlock(&mutex);
+                return existingId;
+            }
         }
     }
 
@@ -333,7 +389,7 @@ int Installer::ReserveInstallSlot(const char* url, const char* defaultTitle, uin
     return reservedTaskId;
 }
 
-int Installer::ProcessReservedInstall(int reservedTaskId, const char* url, const char* defaultTitle, uint64_t senderSize) {
+int Installer::ProcessReservedInstall(int reservedTaskId, const char* url, const char* defaultTitle, uint64_t senderSize, bool overwrite) {
     if (!url || !initialized) return -1;
 
     int64_t probeSize = (int64_t)senderSize;
@@ -394,13 +450,16 @@ int Installer::ProcessReservedInstall(int reservedTaskId, const char* url, const
                  (unsigned int)(ts & 0xFFFFFFFF), myIconId);
     }
 
-    // Properly release reserved slot if already installed (fixes ghost "Preparing..." row bug!)
-    if (!smallFile && infoOk && isValidTitleId && !allowReinstall && AppExists(titleId)) {
+    // Properly release reserved slot if already installed (unless overwrite is requested)
+    if (!smallFile && infoOk && isValidTitleId && !allowReinstall && !overwrite && AppExists(titleId)) {
         Log("App %s already installed (%s) - freeing slot %d", titleId, category, reservedTaskId);
         pthread_mutex_lock(&mutex);
         RemoveSlotLocked(reservedTaskId);
         pthread_mutex_unlock(&mutex);
         return -10;
+    }
+    if (overwrite && isValidTitleId && AppExists(titleId)) {
+        Log("Overwrite enabled for installed app %s (%s) - continuing", titleId, category);
     }
 
     SanitizeTitle(realTitle);
@@ -547,11 +606,122 @@ int Installer::ProcessReservedInstall(int reservedTaskId, const char* url, const
     return res;
 }
 
-int Installer::Install(const char* url, const char* defaultTitle, uint64_t senderSize) {
-    int slot = ReserveInstallSlot(url, defaultTitle, senderSize);
+int Installer::Install(const char* url, const char* defaultTitle, uint64_t senderSize, bool overwrite) {
+    int slot = ReserveInstallSlot(url, defaultTitle, senderSize, overwrite);
     if (slot < 0) return slot;
     if (slot < 80000) return slot; // Duplicate existing task
-    return ProcessReservedInstall(slot, url, defaultTitle, senderSize);
+    return ProcessReservedInstall(slot, url, defaultTitle, senderSize, overwrite);
+}
+
+int Installer::InstallLocalPkg(const char* localPath) {
+    if (!localPath || !localPath[0] || !initialized) return -1;
+
+    int fd = open(localPath, O_RDONLY);
+    if (fd < 0) {
+        Log("InstallLocalPkg: cannot open %s", localPath);
+        return -2;
+    }
+    off_t fsize = lseek(fd, 0, SEEK_END);
+    lseek(fd, 0, SEEK_SET);
+    uint8_t hdr[512];
+    memset(hdr, 0, sizeof(hdr));
+    ssize_t nr = read(fd, hdr, sizeof(hdr));
+    close(fd);
+
+    if (nr < 0x64 || hdr[0] != 0x7F || hdr[1] != 'C' || hdr[2] != 'N' || hdr[3] != 'T') {
+        Log("InstallLocalPkg: invalid PKG header in %s", localPath);
+        return -3;
+    }
+
+    char contentId[48] = {0};
+    memcpy(contentId, hdr + 0x40, 36);
+    for (int i = 35; i >= 0; i--) {
+        if (contentId[i] == '\0' || contentId[i] == ' ') contentId[i] = '\0';
+        else break;
+    }
+
+    char titleId[16] = "LOCAL";
+    const char* dash = strchr(contentId, '-');
+    if (dash) {
+        const char* under = strchr(dash + 1, '_');
+        if (under && under > dash + 1) {
+            int tl = (int)(under - (dash + 1));
+            if (tl > 15) tl = 15;
+            strncpy(titleId, dash + 1, (size_t)tl);
+            titleId[tl] = '\0';
+        }
+    }
+
+    const char* slash = strrchr(localPath, '/');
+    const char* baseName = slash ? (slash + 1) : localPath;
+    char displayTitle[64];
+    strncpy(displayTitle, baseName, sizeof(displayTitle) - 1);
+    displayTitle[sizeof(displayTitle) - 1] = '\0';
+    SanitizeTitle(displayTitle);
+
+    pthread_mutex_lock(&mutex);
+    int localTaskId = 20000 + (++s_iconCounter);
+    if (activeTaskCount < MAX_TASKS) {
+        int idx = activeTaskCount++;
+        activeTaskIds[idx] = localTaskId;
+        strncpy(taskTitles[idx], displayTitle, 63);
+        taskTitles[idx][63] = '\0';
+        strncpy(taskTitleIds[idx], titleId, 15);
+        taskTitleIds[idx][15] = '\0';
+        taskIcons[idx][0] = '\0';
+        strncpy(taskCategories[idx], "gd", 7);
+        taskCategories[idx][7] = '\0';
+        taskTotalSizes[idx] = (fsize > 0) ? (uint64_t)fsize : 0;
+        taskUrls[idx] = strdup(localPath);
+        g_taskProgress[idx] = 0.0f;
+        strncpy(g_taskStatus[idx], "Installing", 31);
+        g_taskLastUpdate[idx] = (uint64_t)time(NULL);
+        g_taskTransferredOffset[idx] = 0;
+        g_taskLastTransferred[idx] = 0;
+    } else {
+        pthread_mutex_unlock(&mutex);
+        return -4;
+    }
+    pthread_mutex_unlock(&mutex);
+
+    Log("InstallLocalPkg: installing %s (taskId=%d size=%lld)", localPath, localTaskId, (long long)fsize);
+    if (!InitAppInstUtil()) {
+        pthread_mutex_lock(&mutex);
+        for (int i = 0; i < activeTaskCount; i++) {
+            if (activeTaskIds[i] == localTaskId) {
+                strncpy(g_taskStatus[i], "Err:AppInst", 31);
+                g_taskLastUpdate[i] = (uint64_t)time(NULL);
+                break;
+            }
+        }
+        pthread_mutex_unlock(&mutex);
+        return -5;
+    }
+
+    sync();
+    int res = sceAppInstUtilAppInstallPkg(localPath, NULL);
+    Log("InstallLocalPkg: sceAppInstUtilAppInstallPkg(%s) = 0x%08X", localPath, res);
+
+    pthread_mutex_lock(&mutex);
+    for (int i = 0; i < activeTaskCount; i++) {
+        if (activeTaskIds[i] == localTaskId) {
+            if (res >= 0) {
+                strncpy(g_taskStatus[i], "Installed (Local)", 31);
+                g_taskProgress[i] = 1.0f;
+            } else {
+                snprintf(g_taskStatus[i], 31, "Err:0x%X", (unsigned int)res);
+            }
+            g_taskLastUpdate[i] = (uint64_t)time(NULL);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mutex);
+
+    if (res < 0) {
+        lastError = res;
+        return res;
+    }
+    return localTaskId;
 }
 
 int Installer::RegisterTask(int taskId, const char* title, const char* titleId, const char* iconPath, uint64_t totalSize, const char* category, const char* url) {
@@ -618,9 +788,7 @@ int Installer::GetTasks(InstallTask* outTasks, int maxTasks) {
         int tid = outTasks[i].taskId;
         if (tid >= 80000) continue; // Async preparing slot
         if (tid >= 10000 && tid < 80000) {
-            strcpy(outTasks[i].status, "Installed (Local)");
-            outTasks[i].progress = 1.0f;
-            continue;
+            continue; // Preserve stored local install state (Installing / Installed (Local) / Err)
         }
         GetTaskProgress(tid, &outTasks[i]);
     }
@@ -671,6 +839,23 @@ int Installer::GetInstalledApps(AppInfo* outApps, int maxApps) {
                 strncpy(outApps[count].version, ver, 15);
                 strncpy(outApps[count].category, cat, 7);
                 strncpy(outApps[count].storage, storageNames[m], 15);
+                outApps[count].hasPatch = false;
+
+                // Check for installed patch SFO and override version with patched APP_VER
+                const char* patchMetaRoots[2] = { "/user/patch", "/mnt/ext0/user/patch" };
+                for (int pm = 0; pm < 2; pm++) {
+                    char patchSfo[256];
+                    snprintf(patchSfo, sizeof(patchSfo), "%s/%s/sce_sys/param.sfo", patchMetaRoots[pm], tid);
+                    char patchVer[16] = {0};
+                    if (ReadAppMetaSfo(patchSfo, NULL, 0, NULL, 0, NULL, 0, patchVer, sizeof(patchVer))) {
+                        if (patchVer[0] != '\0') {
+                            strncpy(outApps[count].version, patchVer, 15);
+                        }
+                        outApps[count].hasPatch = true;
+                        break;
+                    }
+                }
+
                 int64_t sz = GetAppSize(tid);
                 outApps[count].size = (sz > 0) ? (uint64_t)sz : 0;
                 count++;
@@ -701,7 +886,7 @@ int Installer::BuildAppDetailsJson(const char* titleId, char* outBuf, size_t buf
     if (appSize < 0) appSize = 0;
 
     int pos = snprintf(outBuf, bufSize,
-        "{\"revision\":\"2.0.0\",\"app\":{\"titleId\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"sizeBytes\":%llu},\"components\":[",
+        "{\"revision\":\"2.1.0\",\"app\":{\"titleId\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"sizeBytes\":%llu},\"components\":[",
         tid, escTitle, ver, (unsigned long long)appSize);
 
     // Base game
@@ -711,17 +896,28 @@ int Installer::BuildAppDetailsJson(const char* titleId, char* outBuf, size_t buf
 
     // Patch check
     char patchPath[256];
+    char patchVer[16] = {0};
     struct stat st;
     snprintf(patchPath, sizeof(patchPath), "/user/patch/%s", tid);
     bool hasPatch = (stat(patchPath, &st) == 0);
-    if (!hasPatch) {
+    if (hasPatch) {
+        char pSfo[280];
+        snprintf(pSfo, sizeof(pSfo), "/user/patch/%s/sce_sys/param.sfo", tid);
+        ReadAppMetaSfo(pSfo, NULL, 0, NULL, 0, NULL, 0, patchVer, sizeof(patchVer));
+    } else {
         snprintf(patchPath, sizeof(patchPath), "/mnt/ext0/user/patch/%s", tid);
         hasPatch = (stat(patchPath, &st) == 0);
+        if (hasPatch) {
+            char pSfo[280];
+            snprintf(pSfo, sizeof(pSfo), "/mnt/ext0/user/patch/%s/sce_sys/param.sfo", tid);
+            ReadAppMetaSfo(pSfo, NULL, 0, NULL, 0, NULL, 0, patchVer, sizeof(patchVer));
+        }
     }
     if (hasPatch && (size_t)pos + 160 < bufSize) {
+        const char* pv = patchVer[0] ? patchVer : ver;
         pos += snprintf(outBuf + pos, bufSize - pos,
             ",{\"kind\":\"patch\",\"componentId\":\"%s-PATCH\",\"title\":\"Update %s\",\"version\":\"%s\",\"sizeBytes\":0}",
-            tid, ver, ver);
+            tid, pv, pv);
     }
 
     // DLCs scan
@@ -850,6 +1046,17 @@ int Installer::PauseTask(int taskId) {
     if (!initialized) return -1;
     int res = sceBgftServiceDownloadPauseTask(taskId);
     if (res < 0) lastError = res;
+    else {
+        pthread_mutex_lock(&mutex);
+        for (int i = 0; i < activeTaskCount; i++) {
+            if (activeTaskIds[i] == taskId) {
+                strncpy(g_taskStatus[i], "Paused", 31);
+                g_taskLastUpdate[i] = (uint64_t)time(NULL);
+                break;
+            }
+        }
+        pthread_mutex_unlock(&mutex);
+    }
     return res;
 }
 
@@ -857,6 +1064,17 @@ int Installer::ResumeTask(int taskId) {
     if (!initialized) return -1;
     int res = sceBgftServiceDownloadResumeTask(taskId);
     if (res < 0) lastError = res;
+    else {
+        pthread_mutex_lock(&mutex);
+        for (int i = 0; i < activeTaskCount; i++) {
+            if (activeTaskIds[i] == taskId) {
+                strncpy(g_taskStatus[i], "Downloading", 31);
+                g_taskLastUpdate[i] = (uint64_t)time(NULL);
+                break;
+            }
+        }
+        pthread_mutex_unlock(&mutex);
+    }
     return res;
 }
 
@@ -876,6 +1094,63 @@ int Installer::UnregisterTask(int taskId) {
     pthread_mutex_lock(&mutex);
     RemoveSlotLocked(taskId);
     pthread_mutex_unlock(&mutex);
+    if (res < 0) lastError = res;
+    return res;
+}
+
+int Installer::ClearFinishedTasks() {
+    if (!initialized) return 0;
+    int removed = 0;
+    pthread_mutex_lock(&mutex);
+    for (int i = activeTaskCount - 1; i >= 0; i--) {
+        const char* st = g_taskStatus[i];
+        if (strstr(st, "Completed") || strstr(st, "Installed") || strstr(st, "Err")) {
+            RemoveSlotLocked(activeTaskIds[i]);
+            removed++;
+        }
+    }
+    pthread_mutex_unlock(&mutex);
+    Log("ClearFinishedTasks: removed %d slots", removed);
+    return removed;
+}
+
+int Installer::LaunchApp(const char* titleId) {
+    if (!titleId || !titleId[0]) return -1;
+    if (!EnsureLncUtil() || !s_fnLncLaunchApp) {
+        Log("LaunchApp: sceLncUtilLaunchApp unavailable");
+        return -2;
+    }
+    LncAppParam param;
+    memset(&param, 0, sizeof(param));
+    param.size = sizeof(LncAppParam);
+    param.userId = this->userId;
+    int appId = s_fnLncLaunchApp(titleId, NULL, &param);
+    Log("LaunchApp(%s, userId=%d) = 0x%08X", titleId, this->userId, appId);
+    if (appId < 0) lastError = appId;
+    return appId;
+}
+
+int Installer::KillApp(const char* titleId) {
+    if (!titleId || !titleId[0]) return -1;
+    if (!EnsureLncUtil() || !s_fnLncGetAppId) {
+        Log("KillApp: sceLncUtilGetAppId unavailable");
+        return -2;
+    }
+    int appId = s_fnLncGetAppId(titleId);
+    Log("KillApp(%s): appId=0x%08X", titleId, appId);
+    if (appId < 0) {
+        lastError = appId;
+        return appId;
+    }
+    int res = -3;
+    if (s_fnLncKillApp) {
+        res = s_fnLncKillApp(appId);
+        Log("KillApp: sceLncUtilKillApp(0x%08X) = 0x%08X", appId, res);
+    }
+    if (res < 0 && s_fnLncForceKillApp) {
+        res = s_fnLncForceKillApp(appId);
+        Log("KillApp: sceLncUtilForceKillApp(0x%08X) = 0x%08X", appId, res);
+    }
     if (res < 0) lastError = res;
     return res;
 }
@@ -947,11 +1222,21 @@ bool Installer::GetTaskProgress(int taskId, InstallTask* outTask) {
     }
 
     bool isCompleted = (outTask->progress >= 1.0f) || (progress.length > 0 && rawTransferred >= progress.length);
+    bool wasPaused = false;
+    if (internalIndex != -1) {
+        pthread_mutex_lock(&mutex);
+        if (internalIndex < activeTaskCount && activeTaskIds[internalIndex] == taskId) {
+            wasPaused = (strcmp(g_taskStatus[internalIndex], "Paused") == 0);
+        }
+        pthread_mutex_unlock(&mutex);
+    }
     if (isCompleted) {
         strncpy(outTask->status, "Completed", sizeof(outTask->status) - 1);
         outTask->progress = 1.0f;
     } else if (progress.errorResult != 0) {
         snprintf(outTask->status, sizeof(outTask->status) - 1, "Err:0x%X", progress.errorResult);
+    } else if (wasPaused) {
+        strncpy(outTask->status, "Paused", sizeof(outTask->status) - 1);
     } else {
         strncpy(outTask->status, "Downloading", sizeof(outTask->status) - 1);
     }

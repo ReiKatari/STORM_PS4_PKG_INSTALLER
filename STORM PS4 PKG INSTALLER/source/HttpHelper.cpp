@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <dlfcn.h>
 
 // PKG format constants
 #define PKG_MAGIC_OFFSET      0x00
@@ -358,4 +359,77 @@ bool HttpHelper_DownloadFile(const char* url, const char* localPath) {
     sceHttpDeleteTemplate(templateId);
     
     return true;
+}
+
+// Fetch text/JSON via HTTP GET with 3s timeouts
+int HttpHelper_GetText(const char* url, char* outBuf, int maxLen) {
+    if (!url || !outBuf || maxLen <= 1) return -1;
+    outBuf[0] = '\0';
+
+    if (!s_initialized) {
+        int initRet = HttpHelper_Init();
+        if (initRet < 0) return initRet;
+    }
+
+    int templateId = sceHttpCreateTemplate(s_httpPoolId, "STORM/2.1", 1, 0);
+    if (templateId < 0) return templateId;
+
+    const uint32_t timeoutUsec = 3000000U;
+    sceHttpSetResolveTimeOut(templateId, timeoutUsec);
+    sceHttpSetConnectTimeOut(templateId, timeoutUsec);
+    sceHttpSetSendTimeOut(templateId, timeoutUsec);
+
+    typedef int32_t (*sceHttpSetRecvTimeOut_t)(int32_t, uint32_t);
+    static sceHttpSetRecvTimeOut_t s_pfnRecvTimeout = NULL;
+    static bool s_recvTimeoutResolved = false;
+    if (!s_recvTimeoutResolved) {
+        s_pfnRecvTimeout = (sceHttpSetRecvTimeOut_t)dlsym(RTLD_DEFAULT, "sceHttpSetRecvTimeOut");
+        s_recvTimeoutResolved = true;
+    }
+    if (s_pfnRecvTimeout) {
+        s_pfnRecvTimeout(templateId, timeoutUsec);
+    }
+
+    int connId = sceHttpCreateConnectionWithURL(templateId, url, 0);
+    if (connId < 0) {
+        sceHttpDeleteTemplate(templateId);
+        return connId;
+    }
+
+    int reqId = sceHttpCreateRequestWithURL(connId, ORBIS_METHOD_GET, url, 0);
+    if (reqId < 0) {
+        sceHttpDeleteConnection(connId);
+        sceHttpDeleteTemplate(templateId);
+        return reqId;
+    }
+
+    sceHttpAddRequestHeader(reqId, "Accept", "application/json", 0);
+    int ret = sceHttpSendRequest(reqId, NULL, 0);
+    if (ret < 0) {
+        sceHttpDeleteRequest(reqId);
+        sceHttpDeleteConnection(connId);
+        sceHttpDeleteTemplate(templateId);
+        return ret;
+    }
+
+    int32_t statusCode = 0;
+    if (sceHttpGetStatusCode(reqId, &statusCode) >= 0 && (statusCode < 200 || statusCode >= 300)) {
+        sceHttpDeleteRequest(reqId);
+        sceHttpDeleteConnection(connId);
+        sceHttpDeleteTemplate(templateId);
+        return -((int)statusCode);
+    }
+
+    int totalRead = 0;
+    while (totalRead < maxLen - 1) {
+        int r = sceHttpReadData(reqId, outBuf + totalRead, maxLen - 1 - totalRead);
+        if (r <= 0) break;
+        totalRead += r;
+    }
+    outBuf[totalRead] = '\0';
+
+    sceHttpDeleteRequest(reqId);
+    sceHttpDeleteConnection(connId);
+    sceHttpDeleteTemplate(templateId);
+    return totalRead;
 }

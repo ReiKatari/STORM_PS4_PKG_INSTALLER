@@ -11,7 +11,7 @@ static AppLanguage s_currentLanguage = AppLanguage::English;
 static const char* s_translations[6][STR_COUNT] = {
     // 0: Russian
     {
-        "STORM PS4 PKG INSTALLER 2.0.0",
+        "STORM PS4 PKG INSTALLER 2.1.0",
         "В СЕТИ",
         "ОФФЛАЙН",
         "ЗАВЕРШЕНО",
@@ -51,11 +51,22 @@ static const char* s_translations[6][STR_COUNT] = {
         "Мало места",
         "Модель",
         "UDP поиск: 12814",
-        "D-Pad - навигация  |  X - меню  |  □ - обложка  |  △ - язык  |  L1/R1 - страница"
+        "L2/R2 - вкладки  |  L1/R1 - страница  |  X - действие  |  □ - обложка/обновить  |  △ - язык",
+        "Очередь",
+        "USB PKG",
+        "Каталог ПК",
+        "Пауза / Продолжить",
+        "Остановить",
+        "Удалить",
+        "Очистить завершенные",
+        "Установить",
+        "Темп. APU",
+        "USB PKG не найдены",
+        "Подключите SENDER на ПК"
     },
     // 1: English
     {
-        "STORM PS4 PKG INSTALLER 2.0.0",
+        "STORM PS4 PKG INSTALLER 2.1.0",
         "ONLINE",
         "OFFLINE",
         "COMPLETED",
@@ -95,11 +106,22 @@ static const char* s_translations[6][STR_COUNT] = {
         "Low space",
         "Model",
         "UDP beacon: 12814",
-        "D-Pad - navigate  |  X - menu  |  □ - cover  |  △ - language  |  L1/R1 - page"
+        "L2/R2 - tabs  |  L1/R1 - page  |  X - action  |  □ - cover/refresh  |  △ - language",
+        "Queue",
+        "USB PKGs",
+        "PC Catalog",
+        "Pause / Resume",
+        "Stop",
+        "Remove",
+        "Clear finished",
+        "Install",
+        "APU Temp",
+        "No USB PKGs found",
+        "Connect SENDER on PC"
     },
     // 2: Deutsch
     {
-        "STORM PS4 PKG INSTALLER 2.0.0",
+        "STORM PS4 PKG INSTALLER 2.1.0",
         "ONLINE",
         "OFFLINE",
         "ABGESCHLOSSEN",
@@ -139,11 +161,22 @@ static const char* s_translations[6][STR_COUNT] = {
         "Wenig Speicher",
         "Modell",
         "UDP Suche: 12814",
-        "D-Pad - Navigation  |  X - Menü  |  □ - Cover  |  △ - Sprache  |  L1/R1 - Seite"
+        "L2/R2 - Tabs  |  L1/R1 - Seite  |  X - Aktion  |  □ - Cover/Aktualisieren  |  △ - Sprache",
+        "Warteschlange",
+        "USB PKGs",
+        "PC-Katalog",
+        "Pause / Fortsetzen",
+        "Stoppen",
+        "Entfernen",
+        "Fertige leeren",
+        "Installieren",
+        "APU Temp",
+        "Keine USB PKGs gefunden",
+        "SENDER am PC verbinden"
     },
     // 3: Français
     {
-        "STORM PS4 PKG INSTALLER 2.0.0",
+        "STORM PS4 PKG INSTALLER 2.1.0",
         "EN LIGNE",
         "HORS LIGNE",
         "TERMINÉ",
@@ -183,11 +216,22 @@ static const char* s_translations[6][STR_COUNT] = {
         "Espace faible",
         "Modèle",
         "UDP balise: 12814",
-        "D-Pad - naviguer  |  X - menu  |  □ - jaquette  |  △ - langue  |  L1/R1 - page"
+        "L2/R2 - onglets  |  L1/R1 - page  |  X - action  |  □ - jaquette/actualiser  |  △ - langue",
+        "File",
+        "PKG USB",
+        "Catalogue PC",
+        "Pause / Reprendre",
+        "Arrêter",
+        "Supprimer",
+        "Effacer terminés",
+        "Installer",
+        "Temp APU",
+        "Aucun PKG USB trouvé",
+        "Connectez SENDER sur PC"
     },
     // 4: 简体中文
     {
-        "STORM PS4 PKG INSTALLER 2.0.0",
+        "STORM PS4 PKG INSTALLER 2.1.0",
         "在线",
         "离线",
         "已完成",
@@ -227,11 +271,22 @@ static const char* s_translations[6][STR_COUNT] = {
         "空间不足",
         "型号",
         "UDP 发现: 12814",
-        "方向键 - 移动  |  X - 菜单  |  □ - 封面  |  △ - 语言  |  L1/R1 - 翻页"
+        "L2/R2 - 标签页  |  L1/R1 - 翻页  |  X - 操作  |  □ - 封面/刷新  |  △ - 语言",
+        "队列",
+        "USB PKG",
+        "PC 目录",
+        "暂停 / 继续",
+        "停止",
+        "移除",
+        "清除已完成",
+        "安装",
+        "APU 温度",
+        "未找到 USB PKG",
+        "请在 PC 上连接 SENDER"
     },
     // 5: 日本語
     {
-        "STORM PS4 PKG INSTALLER 2.0.0",
+        "STORM PS4 PKG INSTALLER 2.1.0",
         "オンライン",
         "オフライン",
         "完了",
@@ -271,7 +326,18 @@ static const char* s_translations[6][STR_COUNT] = {
         "容量低下",
         "モデル",
         "UDP 検出: 12814",
-        "十字キー - 移動  |  X - メニュー  |  □ - カバー  |  △ - 言語  |  L1/R1 - ページ"
+        "L2/R2 - タブ  |  L1/R1 - ページ  |  X - 操作  |  □ - カバー/更新  |  △ - 言語",
+        "キュー",
+        "USB PKG",
+        "PC カタログ",
+        "一時停止 / 再開",
+        "停止",
+        "削除",
+        "完了を削除",
+        "インストール",
+        "APU 温度",
+        "USB PKG が見つかりません",
+        "PC で SENDER を接続してください"
     }
 };
 
