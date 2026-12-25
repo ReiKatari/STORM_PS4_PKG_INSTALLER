@@ -8,6 +8,7 @@
 
 struct InstallTask {
     int taskId;
+    int reservedTaskId;
     char title[128];
     float progress;
     char status[32];
@@ -32,6 +33,8 @@ private:
     int userId;
     bool initialized;
     int activeTaskIds[MAX_TASKS];
+    int reservedTaskIds[MAX_TASKS];
+    bool taskCancelled[MAX_TASKS];
     char taskTitles[MAX_TASKS][64];
     char taskTitleIds[MAX_TASKS][16];
     char taskIcons[MAX_TASKS][256];
@@ -46,6 +49,8 @@ private:
     pthread_mutex_t mutex;
 
     int RegisterTask(int taskId, const char* title, const char* titleId, const char* iconPath, uint64_t totalSize, const char* category, const char* url);
+    int ResolveSlotIndexLocked(int anyTaskId);
+    int ResolveRealTaskId(int anyTaskId);
     void RemoveSlotLocked(int taskId);
 
 public:

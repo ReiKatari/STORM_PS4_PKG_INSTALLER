@@ -102,6 +102,7 @@ public:
     ~Font();
 
     int DrawText(Scene2D* scene, int x, int y, const char* text, Color color);
+    int DrawTextClipped(Scene2D* scene, int x, int y, int maxWidth, const char* text, Color color);
     int GetTextWidth(const char* text);
 };
 

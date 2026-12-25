@@ -1,4 +1,4 @@
-// STORM PS4 PKG INSTALLER 2.1.0 - 60 FPS UI, Exact FW 3.55-14.05, Live Temps, USB Browser, PC Catalog
+// STORM PS4 PKG INSTALLER 2.1.1 - 60 FPS Zero-Hitch UI, Exact FW 3.55-14.05, Live Temps, USB Browser, PC Catalog
 #include "../include/Graphics.h"
 #include "../include/Installer.h"
 #include "../include/WebServer.h"
@@ -27,8 +27,13 @@
 #include <fcntl.h>
 #include <map>
 
+#ifndef ORBIS_PAD_BUTTON_OPTIONS
+#define ORBIS_PAD_BUTTON_OPTIONS 0x00000008u
+#endif
+
 #define PORT 12813
-#define APP_VER "2.1.0"
+#define APP_VER "2.1.1"
+#define DEFAULT_SENDER_PORT 8899
 #define MAX_USB_PKGS 256
 #define MAX_CATALOG_ITEMS 256
 
@@ -78,6 +83,8 @@ static void SanitizeString(char* str) {
 }
 
 static volatile bool s_serverRunning = false;
+static volatile bool s_forceTelemetryRefresh = true;
+static Installer* s_globalInstaller = NULL;
 
 static void* WebServerThread(void* arg) {
     (void)arg;
@@ -96,6 +103,103 @@ static void* InstallWorkerThread(void* arg) {
         WebServer_ProcessInstallQueue();
         Thread_Sleep(50);
     }
+    return NULL;
+}
+
+// Background telemetry & task snapshot state (eliminates BGFT/statvfs stalls on 60 FPS UI thread!)
+static pthread_mutex_t s_uiStateMutex = PTHREAD_MUTEX_INITIALIZER;
+static InstallTask* s_snapTasks = NULL;
+static int s_snapTaskCount = 0;
+static StorageInfo s_snapUserStorage;
+static StorageInfo s_snapVolumes[MAX_STORAGE_VOLUMES];
+static int s_snapVolumeCount = 0;
+static int s_snapCpuTempC = -1;
+static int s_snapSocTempC = -1;
+static char s_snapIpAddr[32] = "0.0.0.0";
+
+static void* TelemetryThread(void* arg) {
+    (void)arg;
+    Log("Telemetry thread started");
+    InstallTask* localTasks = (InstallTask*)malloc(sizeof(InstallTask) * MAX_TASKS);
+    if (!localTasks) return NULL;
+
+    int tick = 0;
+    while (s_serverRunning) {
+        bool refreshSys = (tick % 8 == 0) || s_forceTelemetryRefresh;
+        bool refreshIp = (tick % 20 == 0);
+        s_forceTelemetryRefresh = false;
+
+        int tCount = 0;
+        if (s_globalInstaller && s_globalInstaller->IsInitialized()) {
+            tCount = s_globalInstaller->GetTasks(localTasks, MAX_TASKS);
+        }
+
+        StorageInfo localVols[MAX_STORAGE_VOLUMES];
+        StorageInfo localUser;
+        int localVolCount = 0;
+        int localCpu = -1, localSoc = -1;
+        bool gotSys = false;
+
+        if (refreshSys) {
+            localVolCount = SystemInfo_GetAllVolumes(localVols, MAX_STORAGE_VOLUMES);
+            memset(&localUser, 0, sizeof(localUser));
+            bool foundUser = false;
+            for (int v = 0; v < localVolCount; v++) {
+                if (strcmp(localVols[v].id, "user") == 0) {
+                    localUser = localVols[v];
+                    foundUser = true;
+                    break;
+                }
+            }
+            if (!foundUser) {
+                SystemInfo_GetStorage("/user", &localUser);
+            }
+            SystemInfo_GetTemperatures(&localCpu, &localSoc);
+            gotSys = true;
+        }
+
+        char newIp[32] = {0};
+        if (refreshIp) {
+            bool needIp = false;
+            pthread_mutex_lock(&s_uiStateMutex);
+            needIp = (strcmp(s_snapIpAddr, "0.0.0.0") == 0 || s_snapIpAddr[0] == '\0');
+            pthread_mutex_unlock(&s_uiStateMutex);
+            if (needIp) {
+                OrbisNetCtlInfo ninfo;
+                memset(&ninfo, 0, sizeof(ninfo));
+                if (sceNetCtlGetInfo(ORBIS_NET_CTL_INFO_IP_ADDRESS, &ninfo) >= 0 && ninfo.ip_address[0] != '\0') {
+                    strncpy(newIp, ninfo.ip_address, sizeof(newIp) - 1);
+                    newIp[sizeof(newIp) - 1] = '\0';
+                    WebServer_SetLocalIp(newIp);
+                }
+            }
+        }
+
+        pthread_mutex_lock(&s_uiStateMutex);
+        if (s_snapTasks) {
+            memcpy(s_snapTasks, localTasks, (size_t)tCount * sizeof(InstallTask));
+            s_snapTaskCount = tCount;
+        }
+        if (gotSys) {
+            memcpy(s_snapVolumes, localVols, sizeof(s_snapVolumes));
+            s_snapVolumeCount = localVolCount;
+            s_snapUserStorage = localUser;
+            s_snapCpuTempC = localCpu;
+            s_snapSocTempC = localSoc;
+        }
+        if (newIp[0] != '\0') {
+            strncpy(s_snapIpAddr, newIp, sizeof(s_snapIpAddr) - 1);
+            s_snapIpAddr[sizeof(s_snapIpAddr) - 1] = '\0';
+        }
+        pthread_mutex_unlock(&s_uiStateMutex);
+
+        tick++;
+        for (int s = 0; s < 5 && s_serverRunning && !s_forceTelemetryRefresh; s++) {
+            Thread_Sleep(50);
+        }
+    }
+
+    free(localTasks);
     return NULL;
 }
 
@@ -150,19 +254,65 @@ static void ScanUsbDir(const char* dirPath, UsbPkgEntry* out, int* count, int ma
     closedir(d);
 }
 
-static int ScanUsbPkgs(UsbPkgEntry* out, int maxCount) {
+static pthread_mutex_t s_usbMutex = PTHREAD_MUTEX_INITIALIZER;
+static UsbPkgEntry* s_usbItems = NULL;
+static int s_usbCountShared = 0;
+static bool s_usbScanning = false;
+
+static void* UsbScanThread(void* arg) {
+    bool notify = (arg != NULL);
+    UsbPkgEntry* tmp = (UsbPkgEntry*)malloc(sizeof(UsbPkgEntry) * MAX_USB_PKGS);
     int count = 0;
-    ScanUsbDir("/mnt/usb0", out, &count, maxCount, 0);
-    ScanUsbDir("/mnt/usb1", out, &count, maxCount, 0);
+    if (tmp) {
+        ScanUsbDir("/mnt/usb0", tmp, &count, MAX_USB_PKGS, 0);
+        ScanUsbDir("/mnt/usb1", tmp, &count, MAX_USB_PKGS, 0);
+    }
     Log("ScanUsbPkgs: found %d pkg files", count);
-    return count;
+
+    pthread_mutex_lock(&s_usbMutex);
+    if (tmp && s_usbItems && count > 0) {
+        memcpy(s_usbItems, tmp, (size_t)count * sizeof(UsbPkgEntry));
+    }
+    s_usbCountShared = count;
+    s_usbScanning = false;
+    pthread_mutex_unlock(&s_usbMutex);
+
+    if (tmp) free(tmp);
+    if (notify) {
+        char um[64];
+        snprintf(um, sizeof(um), "USB PKG: %d", count);
+        ShowNotification(um);
+    }
+    return NULL;
+}
+
+static void StartUsbScan(bool notifyWhenDone) {
+    pthread_mutex_lock(&s_usbMutex);
+    if (s_usbScanning) {
+        pthread_mutex_unlock(&s_usbMutex);
+        return;
+    }
+    s_usbScanning = true;
+    pthread_mutex_unlock(&s_usbMutex);
+
+    pthread_t th;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 256 * 1024);
+    if (pthread_create(&th, &attr, UsbScanThread, notifyWhenDone ? (void*)1 : NULL) != 0) {
+        pthread_mutex_lock(&s_usbMutex);
+        s_usbScanning = false;
+        pthread_mutex_unlock(&s_usbMutex);
+    }
+    pthread_attr_destroy(&attr);
 }
 
 static void FormatSizeCompact(uint64_t bytes, char* out, size_t outSize) {
     if (bytes == 0) snprintf(out, outSize, "-");
-    else if (bytes < 1024ULL * 1024) snprintf(out, outSize, "%.1f KB", (float)bytes / 1024.0f);
-    else if (bytes < 1024ULL * 1024 * 1024) snprintf(out, outSize, "%.1f MB", (float)bytes / (1024.0f * 1024.0f));
-    else snprintf(out, outSize, "%.2f GB", (float)bytes / (1024.0f * 1024.0f * 1024.0f));
+    else if (bytes < 1024ULL * 1024) snprintf(out, outSize, "%.1f %s", (float)bytes / 1024.0f, Loc(STR_UNIT_KB));
+    else if (bytes < 1024ULL * 1024 * 1024) snprintf(out, outSize, "%.1f %s", (float)bytes / (1024.0f * 1024.0f), Loc(STR_UNIT_MB));
+    else snprintf(out, outSize, "%.2f %s", (float)bytes / (1024.0f * 1024.0f * 1024.0f), Loc(STR_UNIT_GB));
 }
 
 // Lightweight C JSON field extractors for PC SENDER /api/catalog
@@ -282,18 +432,17 @@ static void* CatalogFetchThread(void* arg) {
     char senderIp[32] = {0};
     int senderPort = 0;
     bool hasSender = WebServer_GetLastSender(senderIp, sizeof(senderIp), &senderPort);
-    if (!hasSender || senderPort <= 0) {
+    if (!hasSender) {
         pthread_mutex_lock(&s_catalogMutex);
         s_catalogConnected = false;
         s_catalogCount = 0;
-        if (hasSender && senderPort <= 0) {
-            snprintf(s_catalogStatus, sizeof(s_catalogStatus), "SENDER %s (port?)", senderIp);
-        } else {
-            s_catalogStatus[0] = '\0';
-        }
+        s_catalogStatus[0] = '\0';
         s_catalogFetching = false;
         pthread_mutex_unlock(&s_catalogMutex);
         return NULL;
+    }
+    if (senderPort <= 0) {
+        senderPort = DEFAULT_SENDER_PORT;
     }
 
     char url[160];
@@ -317,12 +466,12 @@ static void* CatalogFetchThread(void* arg) {
     s_catalogConnected = true;
     if (got > 0) {
         int parsed = ParseCatalogJson(respBuf, tmp, MAX_CATALOG_ITEMS);
-        if (s_catalogItems) memcpy(s_catalogItems, tmp, (size_t)parsed * sizeof(CatalogEntry));
+        if (s_catalogItems && parsed > 0) memcpy(s_catalogItems, tmp, (size_t)parsed * sizeof(CatalogEntry));
         s_catalogCount = parsed;
         snprintf(s_catalogStatus, sizeof(s_catalogStatus), "%s:%d (%d)", senderIp, senderPort, parsed);
     } else {
         s_catalogCount = 0;
-        snprintf(s_catalogStatus, sizeof(s_catalogStatus), "%s:%d (err %d)", senderIp, senderPort, got);
+        snprintf(s_catalogStatus, sizeof(s_catalogStatus), "%s:%d (%s %d)", senderIp, senderPort, Loc(STR_CATALOG_ERR), got);
     }
     s_catalogFetching = false;
     pthread_mutex_unlock(&s_catalogMutex);
@@ -363,6 +512,7 @@ struct LocalInstallJob {
 static void* UsbInstallThread(void* arg) {
     LocalInstallJob* job = (LocalInstallJob*)arg;
     int res = job->installer->InstallLocalPkg(job->path);
+    s_forceTelemetryRefresh = true;
     char msg[192];
     if (res >= 0) snprintf(msg, sizeof(msg), "%s: %s", Loc(STR_COMPLETED), job->name);
     else snprintf(msg, sizeof(msg), "%s (0x%X): %s", Loc(STR_ERROR), (unsigned int)res, job->name);
@@ -381,6 +531,7 @@ struct CatalogInstallJob {
 static void* CatalogInstallThread(void* arg) {
     CatalogInstallJob* job = (CatalogInstallJob*)arg;
     int res = job->installer->Install(job->url, job->title, job->size);
+    s_forceTelemetryRefresh = true;
     char msg[192];
     if (res >= 0) snprintf(msg, sizeof(msg), "#%d %s", res, job->title);
     else snprintf(msg, sizeof(msg), "%s (0x%X): %s", Loc(STR_ERROR), (unsigned int)res, job->title);
@@ -424,16 +575,35 @@ static uint32_t* BuildPrebakedBackground(PNG* bgPng) {
     return buf;
 }
 
+static void PruneIconCache(std::map<int, PNG*>& iconCache, const InstallTask* tasks, int taskCount) {
+    for (auto it = iconCache.begin(); it != iconCache.end(); ) {
+        bool exists = false;
+        for (int k = 0; k < taskCount; k++) {
+            if (tasks[k].taskId == it->first) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            if (it->second) delete it->second;
+            it = iconCache.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 int main() {
     LogInit();
     Log("=== STORM PS4 PKG INSTALLER " APP_VER " ===");
 
-    // 1. Load ALL required system modules FIRST (fixes Issue #1: RU auto-detection on FW 9.00!)
+    // 1. Load ALL required system modules FIRST (fixes RU auto-detection on FW 9.00+)
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_VIDEO_OUT);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_BGFT);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_APP_INST_UTIL);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NET);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_HTTP);
+    sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_SSL);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
@@ -441,35 +611,50 @@ int main() {
     sceKernelLoadStartModule("/app0/sce_module/libc.prx", 0, NULL, 0, NULL, NULL);
     sceKernelLoadStartModule("/app0/sce_module/libjbc.prx", 0, NULL, 0, NULL, NULL);
 
-    // 2. NOW auto-detect Orbis OS language AFTER SystemService module is loaded!
+    // 2. Auto-detect Orbis OS language AFTER SystemService module is loaded
     Localization_Init();
 
-    HttpHelper_Init();
+    // 3. Init Network pool BEFORE HttpHelper (fixes invalid netMemId=-1 in sceHttpInit!)
     sceNetInit();
-    sceNetPoolCreate("pool", 4 * 1024 * 1024, 0);
+    int netPoolId = sceNetPoolCreate("storm_net_pool", 4 * 1024 * 1024, 0);
+    Log("sceNetPoolCreate = %d", netPoolId);
     sceNetCtlInit();
+    int httpRet = HttpHelper_Init(netPoolId);
+    Log("HttpHelper_Init = 0x%08X", httpRet);
 
     char ipAddr[32] = "0.0.0.0";
     OrbisNetCtlInfo info;
-    if (sceNetCtlGetInfo(ORBIS_NET_CTL_INFO_IP_ADDRESS, &info) >= 0) {
+    memset(&info, 0, sizeof(info));
+    if (sceNetCtlGetInfo(ORBIS_NET_CTL_INFO_IP_ADDRESS, &info) >= 0 && info.ip_address[0] != '\0') {
         strncpy(ipAddr, info.ip_address, sizeof(ipAddr) - 1);
     }
     WebServer_SetLocalIp(ipAddr);
+    strncpy(s_snapIpAddr, ipAddr, sizeof(s_snapIpAddr) - 1);
 
-    // 3. Init Installer BEFORE Graphics
+    // 4. Init Installer BEFORE Graphics
     Installer* installer = new Installer();
     bool hasInstaller = installer && installer->Init();
+    s_globalInstaller = installer;
     Log("Installer: %s", hasInstaller ? "OK" : "FAIL");
 
-    // 4. Init SystemInfo (exact 64-byte OrbisKernelSwVersion struct - fixes FW 9.00 -> 11.00 bug!)
+    // 5. Init SystemInfo (exact 64-byte OrbisKernelSwVersion struct)
     SystemInfo_Init();
 
-    // 5. Init Scene2D Graphics
+    // 6. Init Scene2D Graphics
     Scene2D* scene = new Scene2D(FRAME_WIDTH, FRAME_HEIGHT, 4);
     bool hasGraphics = scene->Init(0xC000000, 2);
     Log("Graphics: %s", hasGraphics ? "OK" : "FAIL");
 
-    // 6. Start 3 HTTP ports (12813, 12800, 12801) + UDP auto-discovery beacon (12814)
+    // 7. Allocate shared UI snapshots before starting background threads
+    s_snapTasks = new InstallTask[MAX_TASKS];
+    s_usbItems = new UsbPkgEntry[MAX_USB_PKGS];
+    s_catalogItems = new CatalogEntry[MAX_CATALOG_ITEMS];
+
+    InstallTask* tasks = new InstallTask[MAX_TASKS];
+    UsbPkgEntry* usbPkgs = new UsbPkgEntry[MAX_USB_PKGS];
+    CatalogEntry* catalogSnap = new CatalogEntry[MAX_CATALOG_ITEMS];
+
+    // 8. Start 3 HTTP ports (12813, 12800, 12801) + UDP beacon (12814) + Telemetry thread
     WebServer_SetInstaller(installer);
     int serverRet = WebServer_Start(PORT, 12800, 12801);
     bool hasServer = (serverRet == 0);
@@ -477,18 +662,22 @@ int main() {
 
     int serverThreadId = -1;
     int workerThreadId = -1;
+    int telemetryThreadId = Thread_Create(TelemetryThread, NULL, "Telemetry");
     if (hasServer) {
         serverThreadId = Thread_Create(WebServerThread, NULL, "WebServer");
         workerThreadId = Thread_Create(InstallWorkerThread, NULL, "InstallWorker");
     }
 
-    // 7. Single clean startup notification (no debug spam!)
+    // Async initial USB scan (never blocks startup!)
+    StartUsbScan(false);
+
+    // 9. Single clean startup notification
     char startupMsg[160];
     snprintf(startupMsg, sizeof(startupMsg), "STORM PKG " APP_VER " - %s:%d/%d/%d [%s]",
              ipAddr, PORT, WebServer_GetRpiPort(), WebServer_GetPkgFlowPort(), Localization_GetLanguageCode());
     ShowNotification(startupMsg);
 
-    // 8. Init DualShock 4 pad
+    // 10. Init DualShock 4 pad
     int32_t userId = installer->GetUserId();
     int32_t fgUser = -1;
     int32_t padUserId = userId;
@@ -501,7 +690,7 @@ int main() {
     if (padHandle < 0) padHandle = scePadOpen(0xFF, ORBIS_PAD_PORT_TYPE_STANDARD, 0, NULL);
     if (padHandle < 0) padHandle = scePadOpen(0xFE, ORBIS_PAD_PORT_TYPE_STANDARD, 0, NULL);
 
-    // 9. Load & pre-bake background ONCE
+    // 11. Load & pre-bake background ONCE
     const char* bgPaths[] = {
         "/mnt/sandbox/pfsmnt/SPPI01313-app0/assets/bg.png",
         "/mnt/sandbox/pfsmnt/SPPI01313-app0/sce_sys/pic1.png",
@@ -535,7 +724,7 @@ int main() {
     uint32_t* bgCache = BuildPrebakedBackground(bgPng);
     if (bgPng) { delete bgPng; bgPng = NULL; }
 
-    // 10. Load cached TrueType fonts (Century Gothic with Cyrillic + Unicode)
+    // 12. Load cached TrueType fonts (Century Gothic with Cyrillic + synthesized DS4 glyphs)
     Font* fontHeader = new Font(century_gothic_ttf, century_gothic_ttf_len, 32);
     Font* fontBold = new Font(century_gothic_ttf, century_gothic_ttf_len, 22);
     Font* fontRegular = new Font(century_gothic_ttf, century_gothic_ttf_len, 20);
@@ -554,22 +743,16 @@ int main() {
     Color colRowSel = {46, 38, 82, 245};
     Color colTrack = {18, 14, 34, 255};
 
-    InstallTask* tasks = new InstallTask[MAX_TASKS];
-    UsbPkgEntry* usbPkgs = new UsbPkgEntry[MAX_USB_PKGS];
-    s_catalogItems = new CatalogEntry[MAX_CATALOG_ITEMS];
-    CatalogEntry* catalogSnap = new CatalogEntry[MAX_CATALOG_ITEMS];
     std::map<int, PNG*> iconCache;
-
     StorageInfo userStorage;
     memset(&userStorage, 0, sizeof(userStorage));
-    SystemInfo_GetStorage("/user", &userStorage);
-
     StorageInfo allVolumes[MAX_STORAGE_VOLUMES];
-    int volumeCount = SystemInfo_GetAllVolumes(allVolumes, MAX_STORAGE_VOLUMES);
+    memset(allVolumes, 0, sizeof(allVolumes));
+    int volumeCount = 0;
     int cpuTempC = -1, socTempC = -1;
-    SystemInfo_GetTemperatures(&cpuTempC, &socTempC);
-
-    int usbCount = ScanUsbPkgs(usbPkgs, MAX_USB_PKGS);
+    int taskCount = 0;
+    int usbCount = 0;
+    bool usbScanning = false;
 
     int frameID = 0;
     int activeTab = 0; // 0 = Queue, 1 = USB PKGs, 2 = PC Catalog
@@ -584,11 +767,10 @@ int main() {
     uint32_t lastBtns = 0;
     int holdCounter = 0;
     int lastTaskCount = 0;
-    int taskCount = 0;
     OrbisPadData padBuf[64];
 
     while (s_serverRunning) {
-        // === ZERO-DROP GAMEPAD INPUT: drain buffered ring via scePadRead ===
+        // === ZERO-DROP GAMEPAD INPUT ===
         uint32_t pressedEdges = 0;
         uint32_t heldNow = 0;
         int samples = (padHandle >= 0) ? scePadRead(padHandle, padBuf, 64) : 0;
@@ -609,17 +791,31 @@ int main() {
             }
         }
 
-        // Refresh task snapshot at 6 Hz (~10 frames) to avoid spamming BGFT RPC while keeping 60 FPS UI!
-        if (frameID % 10 == 0 || pressedEdges != 0) {
-            taskCount = installer->GetTasks(tasks, MAX_TASKS);
-        }
-        if (frameID % 120 == 0) {
-            SystemInfo_GetStorage("/user", &userStorage);
-            volumeCount = SystemInfo_GetAllVolumes(allVolumes, MAX_STORAGE_VOLUMES);
-            SystemInfo_GetTemperatures(&cpuTempC, &socTempC);
+        // Fast non-blocking memory snapshot copies (zero I/O or IPC on UI thread!)
+        pthread_mutex_lock(&s_uiStateMutex);
+        taskCount = s_snapTaskCount;
+        if (taskCount > 0) memcpy(tasks, s_snapTasks, (size_t)taskCount * sizeof(InstallTask));
+        userStorage = s_snapUserStorage;
+        volumeCount = s_snapVolumeCount;
+        if (volumeCount > 0) memcpy(allVolumes, s_snapVolumes, (size_t)volumeCount * sizeof(StorageInfo));
+        cpuTempC = s_snapCpuTempC;
+        socTempC = s_snapSocTempC;
+        strncpy(ipAddr, s_snapIpAddr, sizeof(ipAddr) - 1);
+        ipAddr[sizeof(ipAddr) - 1] = '\0';
+        pthread_mutex_unlock(&s_uiStateMutex);
+
+        if (taskCount != lastTaskCount) {
+            PruneIconCache(iconCache, tasks, taskCount);
         }
 
-        // Copy catalog snapshot safely
+        pthread_mutex_lock(&s_usbMutex);
+        usbCount = s_usbCountShared;
+        usbScanning = s_usbScanning;
+        if (activeTab == 1 && usbCount > 0) {
+            memcpy(usbPkgs, s_usbItems, (size_t)usbCount * sizeof(UsbPkgEntry));
+        }
+        pthread_mutex_unlock(&s_usbMutex);
+
         int catCount = 0;
         bool catFetching = false;
         bool catConnected = false;
@@ -634,7 +830,10 @@ int main() {
         }
         pthread_mutex_unlock(&s_catalogMutex);
 
-        int itemCount = (activeTab == 0) ? taskCount : ((activeTab == 1) ? usbCount : catCount);
+        if (pressedEdges & ORBIS_PAD_BUTTON_OPTIONS) {
+            s_serverRunning = false;
+            break;
+        }
 
         if (showFullscreenIcon) {
             if (pressedEdges) showFullscreenIcon = false;
@@ -648,16 +847,16 @@ int main() {
                     int tid = tasks[sel].taskId;
                     if (strstr(tasks[sel].status, "Paused")) installer->ResumeTask(tid);
                     else installer->PauseTask(tid);
-                    taskCount = installer->GetTasks(tasks, MAX_TASKS);
+                    s_forceTelemetryRefresh = true;
                 } else if (menuOption == 1 && sel < taskCount) {
                     int tid = tasks[sel].taskId;
                     installer->StopTask(tid);
                     ShowNotification(Loc(STR_TASK_STOPPED));
-                    taskCount = installer->GetTasks(tasks, MAX_TASKS);
+                    s_forceTelemetryRefresh = true;
                 } else if (menuOption == 2 && sel < taskCount) {
                     int tid = tasks[sel].taskId;
                     const char* st = tasks[sel].status;
-                    if (strstr(st, "Downloading") || strstr(st, "Installing") || strstr(st, "Paused")) {
+                    if (strstr(st, "Downloading") || strstr(st, "Installing") || strstr(st, "Paused") || strstr(st, "Preparing")) {
                         installer->StopTask(tid);
                         ShowNotification(Loc(STR_TASK_STOPPED));
                     }
@@ -668,40 +867,26 @@ int main() {
                         if (it->second) delete it->second;
                         iconCache.erase(it);
                     }
-                    taskCount = installer->GetTasks(tasks, MAX_TASKS);
+                    s_forceTelemetryRefresh = true;
                 } else if (menuOption == 3) {
                     int removed = installer->ClearFinishedTasks();
-                    taskCount = installer->GetTasks(tasks, MAX_TASKS);
-                    for (auto it = iconCache.begin(); it != iconCache.end(); ) {
-                        bool stillExists = false;
-                        for (int k = 0; k < taskCount; k++) {
-                            if (tasks[k].taskId == it->first) { stillExists = true; break; }
-                        }
-                        if (!stillExists) {
-                            if (it->second) delete it->second;
-                            it = iconCache.erase(it);
-                        } else {
-                            ++it;
-                        }
-                    }
                     char cm[96];
                     snprintf(cm, sizeof(cm), "%s: %d", Loc(STR_MENU_CLEAR_FINISHED), removed);
                     ShowNotification(cm);
+                    s_forceTelemetryRefresh = true;
                 }
                 showMenu = false;
             }
         } else {
             if (pressedEdges & ORBIS_PAD_BUTTON_L2) {
                 activeTab = (activeTab + 2) % 3;
-                if (activeTab == 1) usbCount = ScanUsbPkgs(usbPkgs, MAX_USB_PKGS);
+                if (activeTab == 1) StartUsbScan(false);
                 else if (activeTab == 2) StartCatalogFetch();
             } else if (pressedEdges & ORBIS_PAD_BUTTON_R2) {
                 activeTab = (activeTab + 1) % 3;
-                if (activeTab == 1) usbCount = ScanUsbPkgs(usbPkgs, MAX_USB_PKGS);
+                if (activeTab == 1) StartUsbScan(false);
                 else if (activeTab == 2) StartCatalogFetch();
             }
-
-            itemCount = (activeTab == 0) ? taskCount : ((activeTab == 1) ? usbCount : catCount);
 
             if (pressedEdges & ORBIS_PAD_BUTTON_DOWN) {
                 selectedRows[activeTab]++;
@@ -780,10 +965,7 @@ int main() {
                 if (activeTab == 0 && taskCount > 0 && selectedRows[0] < taskCount) {
                     showFullscreenIcon = true;
                 } else if (activeTab == 1) {
-                    usbCount = ScanUsbPkgs(usbPkgs, MAX_USB_PKGS);
-                    char um[64];
-                    snprintf(um, sizeof(um), "USB PKG: %d", usbCount);
-                    ShowNotification(um);
+                    StartUsbScan(true);
                 } else if (activeTab == 2) {
                     StartCatalogFetch();
                 }
@@ -835,12 +1017,13 @@ int main() {
 
             const SystemModelInfo* sysInfo = SystemInfo_Get();
             char sysLine[160];
-            snprintf(sysLine, sizeof(sysLine), "%s  |  FW %s  |  %s %s  |  %s",
-                     sysInfo->modelName, sysInfo->firmwareStr, sysInfo->henName, sysInfo->henVersion, Loc(STR_DISCOVERY));
+            snprintf(sysLine, sizeof(sysLine), "%s  |  %s %s  |  %s %s  |  %s",
+                     sysInfo->modelName, Loc(STR_FW_SHORT), sysInfo->firmwareStr,
+                     sysInfo->henName, sysInfo->henVersion, Loc(STR_DISCOVERY));
             fontSmall->DrawText(scene, 48, 76, sysLine, colMuted);
 
             char langHint[64];
-            snprintf(langHint, sizeof(langHint), "△ [%s] %s", Localization_GetLanguageCode(), Loc(STR_LANG_NAME));
+            snprintf(langHint, sizeof(langHint), "\xE2\x96\xB3 [%s] %s", Localization_GetLanguageCode(), Loc(STR_LANG_NAME));
             fontSmall->DrawText(scene, 680, 76, langHint, colCyan);
 
             char statusLine[160];
@@ -891,7 +1074,7 @@ int main() {
                 scene->DrawRectangle(tx, tabY, tabW, tabH, active ? colRowSel : colRowBg);
                 char tl[96];
                 snprintf(tl, sizeof(tl), "%s (%d)", tabLabels[t], tabCounts[t]);
-                fontBold->DrawText(scene, tx + 20, tabY + 10, tl, active ? colText : colMuted);
+                fontBold->DrawTextClipped(scene, tx + 20, tabY + 10, tabW - 32, tl, active ? colText : colMuted);
             }
             fontSmall->DrawText(scene, 48 + 3 * (tabW + tabGap) + 12, tabY + 13, "L2 / R2", colMuted);
 
@@ -917,11 +1100,15 @@ int main() {
                     }
                 }
                 char qLine[96];
-                snprintf(qLine, sizeof(qLine), "%s: %d  |  %.2f GB", Loc(STR_PENDING), queueCount, (float)totalQueueBytes / (1024.0f * 1024.0f * 1024.0f));
+                snprintf(qLine, sizeof(qLine), "%s: %d  |  %.2f %s",
+                         Loc(STR_PENDING), queueCount,
+                         (float)totalQueueBytes / (1024.0f * 1024.0f * 1024.0f), Loc(STR_UNIT_GB));
                 fontBold->DrawText(scene, xID, tableY - 36, qLine, colCyan);
 
                 char dLine[96];
-                snprintf(dLine, sizeof(dLine), "%s: %d  |  %.2f GB", Loc(STR_COMPLETED), doneCount, (float)totalDoneBytes / (1024.0f * 1024.0f * 1024.0f));
+                snprintf(dLine, sizeof(dLine), "%s: %d  |  %.2f %s",
+                         Loc(STR_COMPLETED), doneCount,
+                         (float)totalDoneBytes / (1024.0f * 1024.0f * 1024.0f), Loc(STR_UNIT_GB));
                 fontBold->DrawText(scene, xSIZE, tableY - 36, dLine, colSuccess);
 
                 fontBold->DrawText(scene, xID, tableY, Loc(STR_COL_ID), colMuted);
@@ -966,18 +1153,20 @@ int main() {
                     Color stCol = colText;
                     if (strstr(tasks[i].status, "Downloading")) { stTxt = Loc(STR_DOWNLOADING); stCol = colCyan; }
                     else if (strstr(tasks[i].status, "Installing")) { stTxt = Loc(STR_INSTALLING); stCol = colAccent; }
-                    else if (strstr(tasks[i].status, "Paused")) { stTxt = "PAUSED"; stCol = colAmber; }
+                    else if (strstr(tasks[i].status, "Paused")) { stTxt = Loc(STR_PAUSED); stCol = colAmber; }
+                    else if (strstr(tasks[i].status, "Stopped")) { stTxt = Loc(STR_STOPPED); stCol = colError; }
                     else if (strstr(tasks[i].status, "Completed") || strstr(tasks[i].status, "Installed")) { stTxt = Loc(STR_COMPLETED); stCol = colSuccess; }
                     else if (strstr(tasks[i].status, "Err") || strstr(tasks[i].status, "Error")) { stTxt = Loc(STR_ERROR); stCol = colError; }
                     else if (strstr(tasks[i].status, "Preparing")) { stTxt = Loc(STR_PREPARING); stCol = colMuted; }
+                    else if (strstr(tasks[i].status, "Pending")) { stTxt = Loc(STR_PENDING); stCol = colMuted; }
 
                     SanitizeString(tasks[i].title);
                     fontRegular->DrawText(scene, xID, rowY + 32, idStr, colText);
                     fontRegular->DrawText(scene, xCAT, rowY + 32, LocCategory(tasks[i].category), colCyan);
-                    fontRegular->DrawText(scene, xTITLE, rowY + 32, tasks[i].title, colText);
+                    fontRegular->DrawTextClipped(scene, xTITLE, rowY + 32, xTITLEID - xTITLE - 20, tasks[i].title, colText);
                     fontRegular->DrawText(scene, xTITLEID, rowY + 32, tasks[i].titleId, colMuted);
                     fontRegular->DrawText(scene, xSIZE, rowY + 32, szStr, colText);
-                    fontRegular->DrawText(scene, xSTATUS, rowY + 32, stTxt, stCol);
+                    fontRegular->DrawTextClipped(scene, xSTATUS, rowY + 32, xPROG - xSTATUS - 12, stTxt, stCol);
                     fontBold->DrawText(scene, xPROG, rowY + 32, progStr, stCol);
 
                     int pBarW = tableW - 24;
@@ -986,16 +1175,16 @@ int main() {
                     if (pFill > 0) scene->DrawRectangle(tableX + 12, rowY + rowH - 8, pFill, 4, stCol);
                 }
             } else if (activeTab == 1) {
-                fontBold->DrawText(scene, xID, tableY - 36, "/mnt/usb0  |  /mnt/usb1", colCyan);
+                fontBold->DrawText(scene, xID, tableY - 36, usbScanning ? Loc(STR_SCANNING_USB) : "/mnt/usb0  |  /mnt/usb1", colCyan);
                 fontBold->DrawText(scene, xID, tableY, Loc(STR_COL_ID), colMuted);
                 fontBold->DrawText(scene, xCAT, tableY, Loc(STR_COL_CAT), colMuted);
                 fontBold->DrawText(scene, xTITLE, tableY, Loc(STR_COL_TITLE), colMuted);
                 fontBold->DrawText(scene, xSIZE, tableY, Loc(STR_COL_SIZE), colMuted);
-                fontBold->DrawText(scene, xSTATUS, tableY, Loc(STR_MENU_INSTALL), colMuted);
+                fontBold->DrawText(scene, xSTATUS, tableY, Loc(STR_COL_STATUS), colMuted);
 
                 if (usbCount == 0) {
                     scene->DrawRectangle(tableX, tableY + 42, tableW, 120, colRowBg);
-                    fontBold->DrawText(scene, tableX + 60, tableY + 88, Loc(STR_NO_USB_PKGS), colMuted);
+                    fontBold->DrawText(scene, tableX + 60, tableY + 88, usbScanning ? Loc(STR_SCANNING_USB) : Loc(STR_NO_USB_PKGS), colMuted);
                 }
 
                 for (int i = scrollOffsets[1]; i < usbCount && i < scrollOffsets[1] + rowsPerPage; i++) {
@@ -1013,13 +1202,15 @@ int main() {
 
                     fontRegular->DrawText(scene, xID, rowY + 32, idStr, colText);
                     fontRegular->DrawText(scene, xCAT, rowY + 32, drive, colCyan);
-                    fontRegular->DrawText(scene, xTITLE, rowY + 32, usbPkgs[i].name, colText);
+                    fontRegular->DrawTextClipped(scene, xTITLE, rowY + 32, xSIZE - xTITLE - 20, usbPkgs[i].name, colText);
                     fontRegular->DrawText(scene, xSIZE, rowY + 32, szStr, colText);
-                    fontBold->DrawText(scene, xSTATUS, rowY + 32, sel ? "X - INSTALL" : "PKG", sel ? colSuccess : colMuted);
+                    fontBold->DrawTextClipped(scene, xSTATUS, rowY + 32, (tableX + tableW - 16) - xSTATUS,
+                                              sel ? Loc(STR_ACTION_INSTALL) : Loc(STR_STATUS_LOCAL_PKG),
+                                              sel ? colSuccess : colMuted);
                 }
             } else {
                 char headInfo[192];
-                if (catFetching) snprintf(headInfo, sizeof(headInfo), "Loading PC Catalog...");
+                if (catFetching) snprintf(headInfo, sizeof(headInfo), "%s", Loc(STR_LOADING_CATALOG));
                 else if (catStatus[0]) snprintf(headInfo, sizeof(headInfo), "SENDER: %s", catStatus);
                 else snprintf(headInfo, sizeof(headInfo), "%s", Loc(STR_CONNECT_SENDER));
                 fontBold->DrawText(scene, xID, tableY - 36, headInfo, catConnected ? colCyan : colAmber);
@@ -1029,12 +1220,12 @@ int main() {
                 fontBold->DrawText(scene, xTITLE, tableY, Loc(STR_COL_TITLE), colMuted);
                 fontBold->DrawText(scene, xTITLEID, tableY, Loc(STR_COL_TITLE_ID), colMuted);
                 fontBold->DrawText(scene, xSIZE, tableY, Loc(STR_COL_SIZE), colMuted);
-                fontBold->DrawText(scene, xSTATUS, tableY, Loc(STR_MENU_INSTALL), colMuted);
+                fontBold->DrawText(scene, xSTATUS, tableY, Loc(STR_COL_STATUS), colMuted);
 
                 if (catCount == 0) {
                     scene->DrawRectangle(tableX, tableY + 42, tableW, 120, colRowBg);
                     fontBold->DrawText(scene, tableX + 60, tableY + 88,
-                                       catConnected ? (catFetching ? "Loading..." : Loc(STR_WAITING_PACKAGES)) : Loc(STR_CONNECT_SENDER),
+                                       catConnected ? (catFetching ? Loc(STR_LOADING) : Loc(STR_WAITING_PACKAGES)) : Loc(STR_CONNECT_SENDER),
                                        colMuted);
                 }
 
@@ -1052,10 +1243,12 @@ int main() {
 
                     fontRegular->DrawText(scene, xID, rowY + 32, idStr, colText);
                     fontRegular->DrawText(scene, xCAT, rowY + 32, LocCategory(catalogSnap[i].category), colCyan);
-                    fontRegular->DrawText(scene, xTITLE, rowY + 32, catalogSnap[i].title, colText);
+                    fontRegular->DrawTextClipped(scene, xTITLE, rowY + 32, xTITLEID - xTITLE - 20, catalogSnap[i].title, colText);
                     fontRegular->DrawText(scene, xTITLEID, rowY + 32, catalogSnap[i].titleId, colMuted);
                     fontRegular->DrawText(scene, xSIZE, rowY + 32, szStr, colText);
-                    fontBold->DrawText(scene, xSTATUS, rowY + 32, sel ? "X - QUEUE" : "REMOTE", sel ? colSuccess : colMuted);
+                    fontBold->DrawTextClipped(scene, xSTATUS, rowY + 32, (tableX + tableW - 16) - xSTATUS,
+                                              sel ? Loc(STR_ACTION_QUEUE) : Loc(STR_STATUS_REMOTE),
+                                              sel ? colSuccess : colMuted);
                 }
             }
 
@@ -1080,7 +1273,7 @@ int main() {
                 for (int m = 0; m < menuCount; m++) {
                     int oy = my + 78 + m * 68;
                     scene->DrawRectangle(mx + 32, oy, mw - 64, 56, menuOption == m ? colAccent : colRowBg);
-                    fontRegular->DrawText(scene, mx + 56, oy + 16, opts[m], colText);
+                    fontRegular->DrawTextClipped(scene, mx + 56, oy + 16, mw - 108, opts[m], colText);
                 }
             }
 
@@ -1101,7 +1294,9 @@ int main() {
     }
 
     s_serverRunning = false;
+    s_forceTelemetryRefresh = true;
     WebServer_Stop();
+    if (telemetryThreadId >= 0) Thread_Join(telemetryThreadId);
     if (serverThreadId >= 0) Thread_Join(serverThreadId);
     if (workerThreadId >= 0) Thread_Join(workerThreadId);
     for (auto& kv : iconCache) { if (kv.second) delete kv.second; }
@@ -1110,9 +1305,14 @@ int main() {
     delete[] s_catalogItems;
     s_catalogItems = NULL;
     delete[] usbPkgs;
+    delete[] s_usbItems;
+    s_usbItems = NULL;
     delete[] tasks;
+    delete[] s_snapTasks;
+    s_snapTasks = NULL;
     delete fontHeader; delete fontBold; delete fontRegular; delete fontSmall;
     delete scene;
+    s_globalInstaller = NULL;
     delete installer;
     return 0;
 }

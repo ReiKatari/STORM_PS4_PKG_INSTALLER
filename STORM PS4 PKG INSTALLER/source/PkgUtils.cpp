@@ -53,6 +53,7 @@ struct SfoEntry {
 };
 
 bool PkgUtils::GetTitleAndIcon(const char* url, char* outTitle, int titleLen, char* outIconPath, int iconPathLen, char* outTitleId, int titleIdLen, char* outCategory, int categoryLen, char* outContentId, int contentIdLen, int taskId) {
+    if (outIconPath && iconPathLen > 0) outIconPath[0] = '\0';
     Log("PkgUtils: Parsing %s", url);
 
     uint8_t headerBuf[0x200];
@@ -118,22 +119,26 @@ bool PkgUtils::GetTitleAndIcon(const char* url, char* outTitle, int titleLen, ch
         }
     }
 
-    if (iconOffset > 0 && iconSize > 0 && iconSize < 5 * 1024 * 1024 && outIconPath) {
+    if (iconOffset > 0 && iconSize > 0 && iconSize < 5 * 1024 * 1024 && outIconPath && iconPathLen > 1) {
         const char* tempDir = "/user/app/sppi_temp";
         mkdir(tempDir, 0777);
-        snprintf(outIconPath, iconPathLen, "%s/icon_%d.png", tempDir, taskId);
+        char targetPath[256];
+        snprintf(targetPath, sizeof(targetPath), "%s/icon_%d.png", tempDir, taskId);
         uint8_t* iconData = (uint8_t*)malloc(iconSize);
         if (iconData) {
-            if (HttpHelper_DownloadRange(url, iconOffset, iconSize, iconData)) {
-                int fd = open(outIconPath, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+            if (HttpHelper_DownloadRange(url, iconOffset, (int)iconSize, iconData)) {
+                int fd = open(targetPath, O_WRONLY | O_CREAT | O_TRUNC, 0777);
                 if (fd >= 0) {
-                    write(fd, iconData, iconSize);
+                    ssize_t written = write(fd, iconData, iconSize);
                     close(fd);
-                } else {
-                    outIconPath[0] = 0;
+                    if (written == (ssize_t)iconSize) {
+                        strncpy(outIconPath, targetPath, (size_t)(iconPathLen - 1));
+                        outIconPath[iconPathLen - 1] = '\0';
+                    } else {
+                        unlink(targetPath);
+                        outIconPath[0] = '\0';
+                    }
                 }
-            } else {
-                outIconPath[0] = 0;
             }
             free(iconData);
         }

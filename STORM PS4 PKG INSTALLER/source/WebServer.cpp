@@ -12,12 +12,17 @@
 #include <orbis/libkernel.h>
 #include <orbis/Net.h>
 #include <sys/socket.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <dlfcn.h>
 
-#define APP_VERSION "2.1.0"
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
+#define APP_VERSION "2.1.1"
 #define MAX_HTTP_BUF (64 * 1024)
 #define INSTALL_QUEUE_MAX 64
 #define MAX_ACTIVE_CONNS 8
@@ -253,6 +258,8 @@ static int ReadFullHttpRequest(int conn, char* buffer, int maxLen) {
                     while (*cl == ' ' || *cl == '\t') cl++;
                     contentLength = atoi(cl);
                     if (contentLength < 0) contentLength = 0;
+                    int maxBody = maxLen - 1 - headerEnd;
+                    if (contentLength > maxBody) contentLength = maxBody;
                 } else {
                     contentLength = 0;
                 }
@@ -273,11 +280,11 @@ static bool ExtractJsonString(const char* json, const char* key, char* out, int 
     char pat[64];
     snprintf(pat, sizeof(pat), "\"%s\"", key);
     const char* k = strstr(json, pat);
-    if (!k) k = strstr(json, key);
     if (!k) return false;
-    const char* colon = strchr(k, ':');
-    if (!colon) return false;
-    const char* val = colon + 1;
+    const char* after = k + strlen(pat);
+    while (*after == ' ' || *after == '\t' || *after == '\r' || *after == '\n') after++;
+    if (*after != ':') return false;
+    const char* val = after + 1;
     while (*val == ' ' || *val == '\t' || *val == '\r' || *val == '\n') val++;
     if (*val != '"') return false;
     val++;
@@ -319,13 +326,16 @@ static void ExtractUrl(const char* json, char* outUrl, int maxLen) {
 
 static uint64_t ExtractJsonLong(const char* json, const char* key) {
     if (!json || !key) return 0;
-    const char* k = strstr(json, key);
+    char pat[64];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char* k = strstr(json, pat);
     if (!k) return 0;
-    const char* val = strchr(k, ':');
-    if (!val) return 0;
-    val++;
-    while (*val && (*val == ' ' || *val == '"')) val++;
-    if (!*val) return 0;
+    const char* after = k + strlen(pat);
+    while (*after == ' ' || *after == '\t' || *after == '\r' || *after == '\n') after++;
+    if (*after != ':') return 0;
+    const char* val = after + 1;
+    while (*val && (*val == ' ' || *val == '\t' || *val == '"')) val++;
+    if (*val < '0' || *val > '9') return 0;
     return strtoull(val, NULL, 10);
 }
 
@@ -422,6 +432,16 @@ static void BuildDiscoverJson(char* out, size_t outSize) {
         (unsigned long long)userTotal, (unsigned long long)userFree, volsJson);
 }
 
+static void SendAll(int sock, const void* data, size_t len) {
+    const char* p = (const char*)data;
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t n = send(sock, p + sent, len - sent, MSG_NOSIGNAL);
+        if (n <= 0) break;
+        sent += (size_t)n;
+    }
+}
+
 void WebServer_SendSuccess(int clientSocket, const char* jsonBody) {
     size_t bodyLen = strlen(jsonBody);
     char header[512];
@@ -433,13 +453,8 @@ void WebServer_SendSuccess(int clientSocket, const char* jsonBody) {
         "Connection: close\r\n"
         "Content-Length: %zu\r\n"
         "\r\n", bodyLen);
-    write(clientSocket, header, (size_t)hLen);
-    size_t sent = 0;
-    while (sent < bodyLen) {
-        ssize_t n = write(clientSocket, jsonBody + sent, bodyLen - sent);
-        if (n <= 0) break;
-        sent += (size_t)n;
-    }
+    SendAll(clientSocket, header, (size_t)hLen);
+    SendAll(clientSocket, jsonBody, bodyLen);
 }
 
 void WebServer_SendError(int clientSocket, int errorCode, const char* message) {
@@ -561,11 +576,11 @@ static void HandleGetTaskProgress(int conn, const char* body) {
     int count = s_installer->GetTasks(tasks, MAX_TASKS);
     bool found = false;
     for (int i = 0; i < count; i++) {
-        if (tasks[i].taskId == taskId) {
+        if (tasks[i].taskId == taskId || (tasks[i].reservedTaskId != 0 && tasks[i].reservedTaskId == taskId)) {
             char json[512];
             snprintf(json, sizeof(json),
-                "{\"status\":\"success\",\"task_id\":%d,\"progress\":%.2f,\"state\":\"%s\",\"category\":\"%s\",\"total_size\":%llu}\n",
-                taskId, tasks[i].progress * 100.0f, tasks[i].status, tasks[i].category,
+                "{\"status\":\"success\",\"task_id\":%d,\"reserved_task_id\":%d,\"progress\":%.2f,\"state\":\"%s\",\"category\":\"%s\",\"total_size\":%llu}\n",
+                tasks[i].taskId, tasks[i].reservedTaskId, tasks[i].progress * 100.0f, tasks[i].status, tasks[i].category,
                 (unsigned long long)tasks[i].totalSize);
             WebServer_SendSuccess(conn, json);
             found = true;
@@ -581,8 +596,9 @@ static void HandleListTasks(int conn) {
         WebServer_SendError(conn, -1, "Installer not initialized");
         return;
     }
+    const int jsonCap = 64 * 1024;
     InstallTask* tasks = (InstallTask*)malloc(sizeof(InstallTask) * MAX_TASKS);
-    char* json = (char*)malloc(32 * 1024);
+    char* json = (char*)malloc((size_t)jsonCap);
     if (!tasks || !json) {
         if (tasks) free(tasks);
         if (json) free(json);
@@ -590,17 +606,17 @@ static void HandleListTasks(int conn) {
         return;
     }
     int count = s_installer->GetTasks(tasks, MAX_TASKS);
-    int pos = snprintf(json, 32 * 1024, "{\"status\":\"success\",\"tasks\":[");
-    for (int i = 0; i < count && pos + 384 < 32 * 1024; i++) {
+    int pos = snprintf(json, (size_t)jsonCap, "{\"status\":\"success\",\"tasks\":[");
+    for (int i = 0; i < count && pos + 420 < jsonCap; i++) {
         char escTitle[256];
         JsonEscapeWs(tasks[i].title, escTitle, sizeof(escTitle));
-        pos += snprintf(json + pos, 32 * 1024 - pos,
-            "%s{\"task_id\":%d,\"title\":\"%s\",\"title_id\":\"%s\",\"progress\":%.2f,\"state\":\"%s\",\"category\":\"%s\",\"size\":%llu}",
-            i > 0 ? "," : "", tasks[i].taskId, escTitle, tasks[i].titleId,
+        pos += snprintf(json + pos, (size_t)(jsonCap - pos),
+            "%s{\"task_id\":%d,\"reserved_task_id\":%d,\"title\":\"%s\",\"title_id\":\"%s\",\"progress\":%.2f,\"state\":\"%s\",\"category\":\"%s\",\"size\":%llu}",
+            i > 0 ? "," : "", tasks[i].taskId, tasks[i].reservedTaskId, escTitle, tasks[i].titleId,
             tasks[i].progress * 100.0f, tasks[i].status, tasks[i].category,
             (unsigned long long)tasks[i].totalSize);
     }
-    snprintf(json + pos, 32 * 1024 - pos, "]}\n");
+    snprintf(json + pos, (size_t)(jsonCap - pos), "]}\n");
     WebServer_SendSuccess(conn, json);
     free(tasks);
     free(json);
@@ -639,7 +655,7 @@ static void HandleRequest(int conn, const char* peerIp) {
             "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
             "Access-Control-Allow-Headers: *\r\n"
             "Content-Length: 0\r\n\r\n";
-        write(conn, corsResponse, strlen(corsResponse));
+        SendAll(conn, corsResponse, strlen(corsResponse));
         free(buffer);
         close(conn);
         return;
@@ -718,6 +734,9 @@ static void HandleRequest(int conn, const char* peerIp) {
             fnNoArg = (PowerFuncNoArg_t)ResolvePowerSymbol("/system/common/lib/libSceSystemService.sprx", "sceSystemServiceRequestPowerOff");
         } else if (strcasecmp(mode, "rest") == 0) {
             fnNoArg = (PowerFuncNoArg_t)ResolvePowerSymbol("/system/common/lib/libSceSystemStateMgr.sprx", "sceSystemStateMgrEnterStandby");
+            if (!fnNoArg) {
+                fnNoArg = (PowerFuncNoArg_t)ResolvePowerSymbol("/system/common/lib/libSceSystemService.sprx", "sceSystemServiceRequestEnterStandby");
+            }
         } else {
             WebServer_SendError(conn, -1, "Invalid power mode (expected reboot, shutdown, or rest)");
             free(buffer);
@@ -1114,6 +1133,18 @@ static void PollHttpListener(int listenSock) {
 
         int cflags = fcntl(conn, F_GETFL, 0);
         if (cflags >= 0) fcntl(conn, F_SETFL, cflags & ~O_NONBLOCK);
+        struct timeval sndTv;
+        sndTv.tv_sec = 4;
+        sndTv.tv_usec = 0;
+        setsockopt(conn, SOL_SOCKET, SO_SNDTIMEO, &sndTv, sizeof(sndTv));
+#ifdef SO_NOSIGPIPE
+        int nosig = 1;
+        setsockopt(conn, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
+#endif
+#ifdef TCP_NODELAY
+        int nodelay = 1;
+        setsockopt(conn, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+#endif
 
         pthread_mutex_lock(&s_connMutex);
         if (s_activeConns >= MAX_ACTIVE_CONNS) {

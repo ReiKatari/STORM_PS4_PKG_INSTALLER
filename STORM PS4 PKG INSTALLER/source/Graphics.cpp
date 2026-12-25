@@ -104,6 +104,100 @@ Font::~Font() {
     }
 }
 
+static float DistToSegment(float px, float py, float x1, float y1, float x2, float y2) {
+    float dx = x2 - x1;
+    float dy = y2 - y1;
+    float lenSq = dx * dx + dy * dy;
+    if (lenSq <= 0.0001f) {
+        float ex = px - x1;
+        float ey = py - y1;
+        return sqrtf(ex * ex + ey * ey);
+    }
+    float t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+    if (t < 0.0f) t = 0.0f;
+    else if (t > 1.0f) t = 1.0f;
+    float cx = x1 + t * dx;
+    float cy = y1 + t * dy;
+    float ex = px - cx;
+    float ey = py - cy;
+    return sqrtf(ex * ex + ey * ey);
+}
+
+static bool SynthesizeButtonGlyph(uint32_t cp, int pixelHeight, CachedGlyph* g) {
+    if (cp != 0x25B3u && cp != 0x25A1u && cp != 0x25CBu) return false;
+    int sz = (int)(pixelHeight * 0.72f);
+    if (sz < 10) sz = 10;
+    const int pad = 1;
+    int w = sz + pad * 2;
+    int h = sz + pad * 2;
+    if (w > 256 || h > 256) return false;
+
+    uint8_t* bmp = (uint8_t*)calloc((size_t)(w * h), 1);
+    if (!bmp) return false;
+
+    float stroke = (float)pixelHeight * 0.082f;
+    if (stroke < 1.25f) stroke = 1.25f;
+    float ht = stroke * 0.5f;
+
+    float left = (float)pad + ht + 0.5f;
+    float top = (float)pad + ht + 0.5f;
+    float right = (float)pad + (float)sz - ht - 0.5f;
+    float bot = (float)pad + (float)sz - ht - 0.5f;
+    float cx = (float)pad + (float)sz * 0.5f;
+    float cy = (float)pad + (float)sz * 0.5f;
+    float triH = bot - top;
+    float triHalfW = triH / 1.7320508f;
+    float maxHalfW = (float)sz * 0.5f - ht - 0.5f;
+    if (triHalfW > maxHalfW) triHalfW = maxHalfW;
+    float rad = (float)sz * 0.5f - ht - 0.5f;
+
+    for (int py = 0; py < h; py++) {
+        for (int px = 0; px < w; px++) {
+            int hits = 0;
+            for (int sy = 0; sy < 4; sy++) {
+                float fy = (float)py + ((float)sy + 0.5f) * 0.25f;
+                for (int sx = 0; sx < 4; sx++) {
+                    float fx = (float)px + ((float)sx + 0.5f) * 0.25f;
+                    float d = 1e9f;
+                    if (cp == 0x25B3u) {
+                        float d1 = DistToSegment(fx, fy, cx, top, cx + triHalfW, bot);
+                        float d2 = DistToSegment(fx, fy, cx + triHalfW, bot, cx - triHalfW, bot);
+                        float d3 = DistToSegment(fx, fy, cx - triHalfW, bot, cx, top);
+                        d = d1;
+                        if (d2 < d) d = d2;
+                        if (d3 < d) d = d3;
+                    } else if (cp == 0x25A1u) {
+                        float d1 = DistToSegment(fx, fy, left, top, right, top);
+                        float d2 = DistToSegment(fx, fy, right, top, right, bot);
+                        float d3 = DistToSegment(fx, fy, right, bot, left, bot);
+                        float d4 = DistToSegment(fx, fy, left, bot, left, top);
+                        d = d1;
+                        if (d2 < d) d = d2;
+                        if (d3 < d) d = d3;
+                        if (d4 < d) d = d4;
+                    } else {
+                        float dx = fx - cx;
+                        float dy = fy - cy;
+                        d = fabsf(sqrtf(dx * dx + dy * dy) - rad);
+                    }
+                    if (d <= ht) hits++;
+                }
+            }
+            bmp[py * w + px] = (uint8_t)((hits * 255) / 16);
+        }
+    }
+
+    int gap = (int)(pixelHeight * 0.14f);
+    if (gap < 2) gap = 2;
+    g->w = w;
+    g->h = h;
+    g->xoff = 0;
+    g->yoff = -sz + (int)(pixelHeight * 0.03f);
+    g->advance = sz + gap;
+    g->bitmap = bmp;
+    return true;
+}
+
 const CachedGlyph* Font::GetGlyph(uint32_t cp) {
     auto it = glyphCache.find(cp);
     if (it != glyphCache.end()) {
@@ -119,6 +213,11 @@ const CachedGlyph* Font::GetGlyph(uint32_t cp) {
 
     CachedGlyph g;
     memset(&g, 0, sizeof(g));
+    if (SynthesizeButtonGlyph(cp, pixelHeight, &g)) {
+        auto inserted = glyphCache.emplace(cp, g);
+        return &inserted.first->second;
+    }
+
     int ax = 0, lsb = 0;
     stbtt_GetCodepointHMetrics(&info, (int)cp, &ax, &lsb);
     g.advance = (int)(ax * scale);
@@ -198,6 +297,43 @@ int Font::DrawText(Scene2D* scene, int x, int y, const char* text, Color color) 
         prevCp = cp;
     }
     return x - startX;
+}
+
+int Font::DrawTextClipped(Scene2D* scene, int x, int y, int maxWidth, const char* text, Color color) {
+    if (!ttf_buffer || !text || !scene || maxWidth <= 0) return 0;
+    if (GetTextWidth(text) <= maxWidth) {
+        return DrawText(scene, x, y, text, color);
+    }
+
+    const char* ellipsis = "...";
+    int ellipsisW = GetTextWidth(ellipsis);
+    if (ellipsisW >= maxWidth) return 0;
+
+    int curW = 0;
+    const char* ptr = text;
+    const char* lastGoodEnd = text;
+    uint32_t prevCp = 0;
+    uint32_t cp = 0;
+    while ((cp = Utf8NextCodepoint(&ptr)) != 0) {
+        int kern = (prevCp != 0) ? (int)(stbtt_GetCodepointKernAdvance(&info, (int)prevCp, (int)cp) * scale) : 0;
+        const CachedGlyph* g = GetGlyph(cp);
+        if (curW + kern + g->advance + ellipsisW > maxWidth) break;
+        curW += kern + g->advance;
+        lastGoodEnd = ptr;
+        prevCp = cp;
+    }
+
+    size_t keepLen = (size_t)(lastGoodEnd - text);
+    while (keepLen > 0 && text[keepLen - 1] == ' ') keepLen--;
+    char stackBuf[512];
+    if (keepLen + 4 <= sizeof(stackBuf)) {
+        memcpy(stackBuf, text, keepLen);
+        memcpy(stackBuf + keepLen, ellipsis, 4);
+        return DrawText(scene, x, y, stackBuf, color);
+    }
+    std::string out(text, keepLen);
+    out += ellipsis;
+    return DrawText(scene, x, y, out.c_str(), color);
 }
 
 Scene2D::Scene2D(int w, int h, int pixelDepth) {

@@ -24,26 +24,31 @@ static statvfs_t s_pfnStatvfs = NULL;
 static sceKernelGetCpuTemperature_t s_pfnCpuTemp = NULL;
 static sceKernelGetSocSensorTemperature_t s_pfnSocTemp = NULL;
 static bool s_tempSymsResolved = false;
+static int s_libkHandle = -1;
+static bool s_libkLoadTried = false;
 static SystemModelInfo s_modelInfo;
 static bool s_modelInfoInited = false;
 
-static void ResolveTemperatureSymbols() {
-    if (s_tempSymsResolved) return;
-    s_pfnCpuTemp = (sceKernelGetCpuTemperature_t)dlsym(RTLD_DEFAULT, "sceKernelGetCpuTemperature");
-    s_pfnSocTemp = (sceKernelGetSocSensorTemperature_t)dlsym(RTLD_DEFAULT, "sceKernelGetSocSensorTemperature");
-    if (!s_pfnCpuTemp || !s_pfnSocTemp) {
-        int libk = sceKernelLoadStartModule("/system/common/lib/libkernel.sprx", 0, NULL, 0, NULL, NULL);
-        if (libk >= 0) {
-            void* sym = NULL;
-            if (!s_pfnCpuTemp && sceKernelDlsym(libk, "sceKernelGetCpuTemperature", &sym) == 0 && sym) {
-                s_pfnCpuTemp = (sceKernelGetCpuTemperature_t)sym;
-            }
-            sym = NULL;
-            if (!s_pfnSocTemp && sceKernelDlsym(libk, "sceKernelGetSocSensorTemperature", &sym) == 0 && sym) {
-                s_pfnSocTemp = (sceKernelGetSocSensorTemperature_t)sym;
-            }
+static void* ResolveLibKernelSym(const char* name) {
+    if (!name) return NULL;
+    void* sym = dlsym(RTLD_DEFAULT, name);
+    if (sym) return sym;
+    if (!s_libkLoadTried) {
+        s_libkLoadTried = true;
+        s_libkHandle = sceKernelLoadStartModule("/system/common/lib/libkernel.sprx", 0, NULL, 0, NULL, NULL);
+    }
+    if (s_libkHandle >= 0) {
+        if (sceKernelDlsym(s_libkHandle, name, &sym) == 0 && sym) {
+            return sym;
         }
     }
+    return NULL;
+}
+
+static void ResolveTemperatureSymbols() {
+    if (s_tempSymsResolved) return;
+    s_pfnCpuTemp = (sceKernelGetCpuTemperature_t)ResolveLibKernelSym("sceKernelGetCpuTemperature");
+    s_pfnSocTemp = (sceKernelGetSocSensorTemperature_t)ResolveLibKernelSym("sceKernelGetSocSensorTemperature");
     s_tempSymsResolved = true;
     Log("SystemInfo: temp syms cpu=%p soc=%p", (void*)s_pfnCpuTemp, (void*)s_pfnSocTemp);
 }
@@ -138,10 +143,10 @@ void SystemInfo_Init() {
     if (s_modelInfoInited) return;
     memset(&s_modelInfo, 0, sizeof(s_modelInfo));
 
-    s_pfnStatvfs = (statvfs_t)dlsym(RTLD_DEFAULT, "statvfs");
+    s_pfnStatvfs = (statvfs_t)ResolveLibKernelSym("statvfs");
 
     // 1. Detect PS4 Model (PS4 Pro / Neo vs Standard PS4)
-    sceKernelIsNeoMode_t fnIsNeo = (sceKernelIsNeoMode_t)dlsym(RTLD_DEFAULT, "sceKernelIsNeoMode");
+    sceKernelIsNeoMode_t fnIsNeo = (sceKernelIsNeoMode_t)ResolveLibKernelSym("sceKernelIsNeoMode");
     if (fnIsNeo && fnIsNeo() == 1) {
         s_modelInfo.isNeo = true;
         strncpy(s_modelInfo.modelName, "PS4 Pro", sizeof(s_modelInfo.modelName) - 1);
@@ -157,7 +162,7 @@ void SystemInfo_Init() {
     sw.Size = sizeof(OrbisKernelSwVersion);
 
     sceKernelGetSystemSwVersion_t fnSwVer =
-        (sceKernelGetSystemSwVersion_t)dlsym(RTLD_DEFAULT, "sceKernelGetSystemSwVersion");
+        (sceKernelGetSystemSwVersion_t)ResolveLibKernelSym("sceKernelGetSystemSwVersion");
     if (fnSwVer) {
         int ret = fnSwVer(&sw);
         Log("SystemInfo: sceKernelGetSystemSwVersion ret=0x%08X str='%s' ver=0x%08X",
@@ -172,9 +177,9 @@ void SystemInfo_Init() {
         }
     }
 
-    // Fallback: sysctl kern.sdk_version (resolved dynamically via dlsym)
+    // Fallback: sysctl kern.sdk_version (resolved dynamically via ResolveLibKernelSym)
     if (!fwOk) {
-        sysctlbyname_t fnSysctlByName = (sysctlbyname_t)dlsym(RTLD_DEFAULT, "sysctlbyname");
+        sysctlbyname_t fnSysctlByName = (sysctlbyname_t)ResolveLibKernelSym("sysctlbyname");
         if (fnSysctlByName) {
             uint32_t sdkVer = 0;
             size_t len = sizeof(sdkVer);

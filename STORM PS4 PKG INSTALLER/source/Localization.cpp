@@ -11,7 +11,7 @@ static AppLanguage s_currentLanguage = AppLanguage::English;
 static const char* s_translations[6][STR_COUNT] = {
     // 0: Russian
     {
-        "STORM PS4 PKG INSTALLER 2.1.0",
+        "STORM PS4 PKG INSTALLER 2.1.1",
         "В СЕТИ",
         "ОФФЛАЙН",
         "ЗАВЕРШЕНО",
@@ -62,11 +62,25 @@ static const char* s_translations[6][STR_COUNT] = {
         "Установить",
         "Темп. APU",
         "USB PKG не найдены",
-        "Подключите SENDER на ПК"
+        "Подключите SENDER на ПК",
+        "ПАУЗА",
+        "ОСТАНОВЛЕНО",
+        "X - УСТАНОВИТЬ",
+        "X - В ОЧЕРЕДЬ",
+        "НА USB",
+        "НА ПК",
+        "Загрузка каталога ПК...",
+        "Загрузка...",
+        "Сканирование USB...",
+        "ПО",
+        "КБ",
+        "МБ",
+        "ГБ",
+        "ошибка"
     },
     // 1: English
     {
-        "STORM PS4 PKG INSTALLER 2.1.0",
+        "STORM PS4 PKG INSTALLER 2.1.1",
         "ONLINE",
         "OFFLINE",
         "COMPLETED",
@@ -117,11 +131,25 @@ static const char* s_translations[6][STR_COUNT] = {
         "Install",
         "APU Temp",
         "No USB PKGs found",
-        "Connect SENDER on PC"
+        "Connect SENDER on PC",
+        "PAUSED",
+        "STOPPED",
+        "X - INSTALL",
+        "X - QUEUE",
+        "ON USB",
+        "ON PC",
+        "Loading PC catalog...",
+        "Loading...",
+        "Scanning USB...",
+        "FW",
+        "KB",
+        "MB",
+        "GB",
+        "err"
     },
     // 2: Deutsch
     {
-        "STORM PS4 PKG INSTALLER 2.1.0",
+        "STORM PS4 PKG INSTALLER 2.1.1",
         "ONLINE",
         "OFFLINE",
         "ABGESCHLOSSEN",
@@ -172,11 +200,25 @@ static const char* s_translations[6][STR_COUNT] = {
         "Installieren",
         "APU Temp",
         "Keine USB PKGs gefunden",
-        "SENDER am PC verbinden"
+        "SENDER am PC verbinden",
+        "PAUSIERT",
+        "GESTOPPT",
+        "X - INSTALLIEREN",
+        "X - WARTESCHLANGE",
+        "AUF USB",
+        "AUF PC",
+        "Lade PC-Katalog...",
+        "Wird geladen...",
+        "Durchsuche USB...",
+        "FW",
+        "KB",
+        "MB",
+        "GB",
+        "Fehler"
     },
     // 3: Français
     {
-        "STORM PS4 PKG INSTALLER 2.1.0",
+        "STORM PS4 PKG INSTALLER 2.1.1",
         "EN LIGNE",
         "HORS LIGNE",
         "TERMINÉ",
@@ -227,11 +269,25 @@ static const char* s_translations[6][STR_COUNT] = {
         "Installer",
         "Temp APU",
         "Aucun PKG USB trouvé",
-        "Connectez SENDER sur PC"
+        "Connectez SENDER sur PC",
+        "EN PAUSE",
+        "ARRÊTÉ",
+        "X - INSTALLER",
+        "X - FILE",
+        "SUR USB",
+        "SUR PC",
+        "Chargement du catalogue PC...",
+        "Chargement...",
+        "Analyse USB...",
+        "FW",
+        "Ko",
+        "Mo",
+        "Go",
+        "err"
     },
     // 4: 简体中文
     {
-        "STORM PS4 PKG INSTALLER 2.1.0",
+        "STORM PS4 PKG INSTALLER 2.1.1",
         "在线",
         "离线",
         "已完成",
@@ -282,11 +338,25 @@ static const char* s_translations[6][STR_COUNT] = {
         "安装",
         "APU 温度",
         "未找到 USB PKG",
-        "请在 PC 上连接 SENDER"
+        "请在 PC 上连接 SENDER",
+        "已暂停",
+        "已停止",
+        "X - 安装",
+        "X - 加入队列",
+        "USB 本地",
+        "PC 远程",
+        "正在加载 PC 目录...",
+        "加载中...",
+        "正在扫描 USB...",
+        "系统",
+        "KB",
+        "MB",
+        "GB",
+        "错误"
     },
     // 5: 日本語
     {
-        "STORM PS4 PKG INSTALLER 2.1.0",
+        "STORM PS4 PKG INSTALLER 2.1.1",
         "オンライン",
         "オフライン",
         "完了",
@@ -337,7 +407,21 @@ static const char* s_translations[6][STR_COUNT] = {
         "インストール",
         "APU 温度",
         "USB PKG が見つかりません",
-        "PC で SENDER を接続してください"
+        "PC で SENDER を接続してください",
+        "一時停止",
+        "停止",
+        "X - インストール",
+        "X - キュー追加",
+        "USB 内",
+        "PC 上",
+        "PC カタログ読込中...",
+        "読込中...",
+        "USB スキャン中...",
+        "FW",
+        "KB",
+        "MB",
+        "GB",
+        "エラー"
     }
 };
 

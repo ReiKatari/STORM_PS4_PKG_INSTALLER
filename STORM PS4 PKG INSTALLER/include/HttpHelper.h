@@ -6,8 +6,8 @@
 // Isolated HTTP helper for downloading PKG headers
 // This module is designed to NOT interfere with BGFT
 
-// Initialize HTTP subsystem (call once at startup)
-int HttpHelper_Init();
+// Initialize HTTP subsystem (call once at startup after sceNetInit / sceNetPoolCreate)
+int HttpHelper_Init(int netMemId = -1);
 
 // Terminate HTTP subsystem (call before BGFT operations or at shutdown)
 void HttpHelper_Term();

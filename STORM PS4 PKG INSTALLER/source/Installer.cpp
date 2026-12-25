@@ -215,6 +215,8 @@ Installer::Installer() {
     memset(g_taskLastTransferred, 0, sizeof(g_taskLastTransferred));
 
     memset(activeTaskIds, 0, sizeof(activeTaskIds));
+    memset(reservedTaskIds, 0, sizeof(reservedTaskIds));
+    memset(taskCancelled, 0, sizeof(taskCancelled));
     memset(taskTitles, 0, sizeof(taskTitles));
     memset(taskTitleIds, 0, sizeof(taskTitleIds));
     memset(taskIcons, 0, sizeof(taskIcons));
@@ -243,9 +245,27 @@ Installer::~Installer() {
     pthread_mutex_destroy(&mutex);
 }
 
+static void CleanupOrphanedTempFiles(const char* tempDir) {
+    DIR* d = opendir(tempDir);
+    if (!d) return;
+    struct dirent* e;
+    int removed = 0;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.') continue;
+        bool isTempPkg = (strncmp(e->d_name, "sppi_pkg_", 9) == 0);
+        bool isTempIcon = (strncmp(e->d_name, "icon_", 5) == 0);
+        if (!isTempPkg && !isTempIcon) continue;
+        char full[512];
+        snprintf(full, sizeof(full), "%s/%s", tempDir, e->d_name);
+        if (unlink(full) == 0) removed++;
+    }
+    closedir(d);
+    if (removed > 0) Log("CleanupOrphanedTempFiles: removed %d stale files", removed);
+}
+
 bool Installer::Init() {
     int rc;
-    Log("Installer::Init() starting (STORM PS4 PKG INSTALLER 2.1.0)...");
+    Log("Installer::Init() starting (STORM PS4 PKG INSTALLER 2.1.1)...");
 
     // Non-fatal libjbc jailbreak: works smoothly on FW 5.05-11.00 and falls back gracefully
     // to GoldHEN / HEN already-elevated privileges on FW 12.00-14.05+.
@@ -299,6 +319,7 @@ bool Installer::Init() {
     }
 
     initialized = true;
+    CleanupOrphanedTempFiles("/user/app/sppi_temp");
     Log("Installer::Init() complete (userId=%d)", userId);
     return true;
 }
@@ -311,40 +332,58 @@ void Installer::Term() {
     }
 }
 
-void Installer::RemoveSlotLocked(int taskId) {
+int Installer::ResolveSlotIndexLocked(int anyTaskId) {
     for (int i = 0; i < activeTaskCount; i++) {
-        if (activeTaskIds[i] == taskId) {
-            if (taskUrls[i]) {
-                free(taskUrls[i]);
-                taskUrls[i] = NULL;
-            }
-            for (int j = i; j < activeTaskCount - 1; j++) {
-                activeTaskIds[j] = activeTaskIds[j + 1];
-                strncpy(taskTitles[j], taskTitles[j + 1], 63);
-                strncpy(taskTitleIds[j], taskTitleIds[j + 1], 15);
-                strncpy(taskIcons[j], taskIcons[j + 1], 255);
-                taskTotalSizes[j] = taskTotalSizes[j + 1];
-                taskUrls[j] = taskUrls[j + 1];
-                strncpy(taskCategories[j], taskCategories[j + 1], 7);
-                g_taskProgress[j] = g_taskProgress[j + 1];
-                strncpy(g_taskStatus[j], g_taskStatus[j + 1], 31);
-                g_taskLastUpdate[j] = g_taskLastUpdate[j + 1];
-                g_taskTransferredOffset[j] = g_taskTransferredOffset[j + 1];
-                g_taskLastTransferred[j] = g_taskLastTransferred[j + 1];
-            }
-            int last = activeTaskCount - 1;
-            activeTaskIds[last] = 0;
-            taskUrls[last] = NULL;
-            taskTotalSizes[last] = 0;
-            g_taskProgress[last] = 0.0f;
-            g_taskStatus[last][0] = '\0';
-            g_taskLastUpdate[last] = 0;
-            g_taskTransferredOffset[last] = 0;
-            g_taskLastTransferred[last] = 0;
-            activeTaskCount--;
-            break;
+        if (activeTaskIds[i] == anyTaskId || (reservedTaskIds[i] != 0 && reservedTaskIds[i] == anyTaskId)) {
+            return i;
         }
     }
+    return -1;
+}
+
+int Installer::ResolveRealTaskId(int anyTaskId) {
+    pthread_mutex_lock(&mutex);
+    int idx = ResolveSlotIndexLocked(anyTaskId);
+    int realId = (idx >= 0) ? activeTaskIds[idx] : anyTaskId;
+    pthread_mutex_unlock(&mutex);
+    return realId;
+}
+
+void Installer::RemoveSlotLocked(int taskId) {
+    int i = ResolveSlotIndexLocked(taskId);
+    if (i < 0) return;
+    if (taskUrls[i]) {
+        free(taskUrls[i]);
+        taskUrls[i] = NULL;
+    }
+    for (int j = i; j < activeTaskCount - 1; j++) {
+        activeTaskIds[j] = activeTaskIds[j + 1];
+        reservedTaskIds[j] = reservedTaskIds[j + 1];
+        taskCancelled[j] = taskCancelled[j + 1];
+        strncpy(taskTitles[j], taskTitles[j + 1], 63);
+        strncpy(taskTitleIds[j], taskTitleIds[j + 1], 15);
+        strncpy(taskIcons[j], taskIcons[j + 1], 255);
+        taskTotalSizes[j] = taskTotalSizes[j + 1];
+        taskUrls[j] = taskUrls[j + 1];
+        strncpy(taskCategories[j], taskCategories[j + 1], 7);
+        g_taskProgress[j] = g_taskProgress[j + 1];
+        strncpy(g_taskStatus[j], g_taskStatus[j + 1], 31);
+        g_taskLastUpdate[j] = g_taskLastUpdate[j + 1];
+        g_taskTransferredOffset[j] = g_taskTransferredOffset[j + 1];
+        g_taskLastTransferred[j] = g_taskLastTransferred[j + 1];
+    }
+    int last = activeTaskCount - 1;
+    activeTaskIds[last] = 0;
+    reservedTaskIds[last] = 0;
+    taskCancelled[last] = false;
+    taskUrls[last] = NULL;
+    taskTotalSizes[last] = 0;
+    g_taskProgress[last] = 0.0f;
+    g_taskStatus[last][0] = '\0';
+    g_taskLastUpdate[last] = 0;
+    g_taskTransferredOffset[last] = 0;
+    g_taskLastTransferred[last] = 0;
+    activeTaskCount--;
 }
 
 int Installer::ReserveInstallSlot(const char* url, const char* defaultTitle, uint64_t senderSize, bool overwrite) {
@@ -369,6 +408,8 @@ int Installer::ReserveInstallSlot(const char* url, const char* defaultTitle, uin
     int reservedTaskId = 80000 + (++s_pendingCounter);
     int idx = activeTaskCount;
     activeTaskIds[idx] = reservedTaskId;
+    reservedTaskIds[idx] = reservedTaskId;
+    taskCancelled[idx] = false;
     strncpy(taskTitles[idx], (defaultTitle && defaultTitle[0]) ? defaultTitle : "Preparing...", 63);
     taskTitles[idx][63] = '\0';
     strncpy(taskTitleIds[idx], "Pending", 15);
@@ -392,13 +433,23 @@ int Installer::ReserveInstallSlot(const char* url, const char* defaultTitle, uin
 int Installer::ProcessReservedInstall(int reservedTaskId, const char* url, const char* defaultTitle, uint64_t senderSize, bool overwrite) {
     if (!url || !initialized) return -1;
 
+    pthread_mutex_lock(&mutex);
+    int earlyIdx = ResolveSlotIndexLocked(reservedTaskId);
+    if (earlyIdx < 0 || taskCancelled[earlyIdx]) {
+        if (earlyIdx >= 0) RemoveSlotLocked(reservedTaskId);
+        pthread_mutex_unlock(&mutex);
+        Log("ProcessReservedInstall: slot %d cancelled before start", reservedTaskId);
+        return -11;
+    }
+    pthread_mutex_unlock(&mutex);
+
     int64_t probeSize = (int64_t)senderSize;
     char probeTitle[64] = {0};
     char probeCid[48] = {0};
     int64_t headSize = 0;
 
-    if (HttpHelper_ExtractPkgInfo(url, probeCid, sizeof(probeCid), probeTitle, sizeof(probeTitle), &headSize)) {
-        if (probeSize == 0) probeSize = headSize;
+    if (HttpHelper_ExtractPkgInfo(url, probeCid, sizeof(probeCid), probeTitle, sizeof(probeTitle), (senderSize > 0) ? NULL : &headSize)) {
+        if (probeSize == 0 && headSize > 0) probeSize = headSize;
     }
 
     bool smallFile = (probeSize > 0 && probeSize < 1024);
@@ -489,6 +540,16 @@ int Installer::ProcessReservedInstall(int reservedTaskId, const char* url, const
     }
     pthread_mutex_unlock(&mutex);
 
+    pthread_mutex_lock(&mutex);
+    int preCheckIdx = ResolveSlotIndexLocked(reservedTaskId);
+    if (preCheckIdx < 0 || taskCancelled[preCheckIdx]) {
+        if (preCheckIdx >= 0) RemoveSlotLocked(reservedTaskId);
+        pthread_mutex_unlock(&mutex);
+        Log("ProcessReservedInstall: slot %d cancelled before BGFT register", reservedTaskId);
+        return -11;
+    }
+    pthread_mutex_unlock(&mutex);
+
     int res = -1;
     int taskId = -1;
     bool bgftUsed = false;
@@ -535,13 +596,12 @@ int Installer::ProcessReservedInstall(int reservedTaskId, const char* url, const
         int startRes = sceBgftServiceDownloadStartTask(taskId);
         if (startRes >= 0) {
             pthread_mutex_lock(&mutex);
-            for (int i = 0; i < activeTaskCount; i++) {
-                if (activeTaskIds[i] == reservedTaskId) {
-                    activeTaskIds[i] = taskId;
-                    strncpy(g_taskStatus[i], "Downloading", 31);
-                    g_taskLastUpdate[i] = (uint64_t)time(NULL);
-                    break;
-                }
+            int idx = ResolveSlotIndexLocked(reservedTaskId);
+            if (idx >= 0) {
+                activeTaskIds[idx] = taskId;
+                // Preserve reservedTaskIds[idx] so SENDER's original ID stays resolvable!
+                strncpy(g_taskStatus[idx], "Downloading", 31);
+                g_taskLastUpdate[idx] = (uint64_t)time(NULL);
             }
             pthread_mutex_unlock(&mutex);
             return taskId;
@@ -551,8 +611,9 @@ int Installer::ProcessReservedInstall(int reservedTaskId, const char* url, const
         }
     }
 
-    // Fallback: direct local download + sceAppInstUtilAppInstallPkg (unique filename, safe on queue!)
-    if (smallFile || res < 0) {
+    // Fallback: direct local download + sceAppInstUtilAppInstallPkg (capped at 256 MB to protect /user)
+    bool allowLocalFallback = smallFile || fileSize == 0 || (fileSize > 0 && (uint64_t)fileSize <= (256ULL * 1024 * 1024));
+    if (allowLocalFallback && (smallFile || res < 0)) {
         const char* tempDir = "/user/app/sppi_temp";
         mkdir(tempDir, 0777);
         char localPath[256];
@@ -664,6 +725,8 @@ int Installer::InstallLocalPkg(const char* localPath) {
     if (activeTaskCount < MAX_TASKS) {
         int idx = activeTaskCount++;
         activeTaskIds[idx] = localTaskId;
+        reservedTaskIds[idx] = localTaskId;
+        taskCancelled[idx] = false;
         strncpy(taskTitles[idx], displayTitle, 63);
         taskTitles[idx][63] = '\0';
         strncpy(taskTitleIds[idx], titleId, 15);
@@ -733,6 +796,8 @@ int Installer::RegisterTask(int taskId, const char* title, const char* titleId, 
     }
     int idx = activeTaskCount++;
     activeTaskIds[idx] = taskId;
+    reservedTaskIds[idx] = taskId;
+    taskCancelled[idx] = false;
     strncpy(taskTitles[idx], title ? title : "Unknown", 63);
     taskTitles[idx][63] = '\0';
     strncpy(taskTitleIds[idx], titleId ? titleId : "Unknown", 15);
@@ -773,6 +838,7 @@ int Installer::GetTasks(InstallTask* outTasks, int maxTasks) {
     for (int i = 0; i < activeTaskCount && i < maxTasks; i++) {
         memset(&outTasks[i], 0, sizeof(InstallTask));
         outTasks[i].taskId = activeTaskIds[i];
+        outTasks[i].reservedTaskId = reservedTaskIds[i];
         strncpy(outTasks[i].title, taskTitles[i], 127);
         strncpy(outTasks[i].titleId, taskTitleIds[i], 15);
         strncpy(outTasks[i].iconPath, taskIcons[i], 255);
@@ -886,7 +952,7 @@ int Installer::BuildAppDetailsJson(const char* titleId, char* outBuf, size_t buf
     if (appSize < 0) appSize = 0;
 
     int pos = snprintf(outBuf, bufSize,
-        "{\"revision\":\"2.1.0\",\"app\":{\"titleId\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"sizeBytes\":%llu},\"components\":[",
+        "{\"revision\":\"2.1.1\",\"app\":{\"titleId\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"sizeBytes\":%llu},\"components\":[",
         tid, escTitle, ver, (unsigned long long)appSize);
 
     // Base game
@@ -1044,16 +1110,20 @@ bool Installer::IsAppInstalled(const char* titleId) {
 
 int Installer::PauseTask(int taskId) {
     if (!initialized) return -1;
-    int res = sceBgftServiceDownloadPauseTask(taskId);
+    pthread_mutex_lock(&mutex);
+    int idx = ResolveSlotIndexLocked(taskId);
+    int realId = (idx >= 0) ? activeTaskIds[idx] : taskId;
+    pthread_mutex_unlock(&mutex);
+    if (realId >= 10000) return -2;
+
+    int res = sceBgftServiceDownloadPauseTask(realId);
     if (res < 0) lastError = res;
     else {
         pthread_mutex_lock(&mutex);
-        for (int i = 0; i < activeTaskCount; i++) {
-            if (activeTaskIds[i] == taskId) {
-                strncpy(g_taskStatus[i], "Paused", 31);
-                g_taskLastUpdate[i] = (uint64_t)time(NULL);
-                break;
-            }
+        int upd = ResolveSlotIndexLocked(realId);
+        if (upd >= 0) {
+            strncpy(g_taskStatus[upd], "Paused", 31);
+            g_taskLastUpdate[upd] = (uint64_t)time(NULL);
         }
         pthread_mutex_unlock(&mutex);
     }
@@ -1062,16 +1132,20 @@ int Installer::PauseTask(int taskId) {
 
 int Installer::ResumeTask(int taskId) {
     if (!initialized) return -1;
-    int res = sceBgftServiceDownloadResumeTask(taskId);
+    pthread_mutex_lock(&mutex);
+    int idx = ResolveSlotIndexLocked(taskId);
+    int realId = (idx >= 0) ? activeTaskIds[idx] : taskId;
+    pthread_mutex_unlock(&mutex);
+    if (realId >= 10000) return -2;
+
+    int res = sceBgftServiceDownloadResumeTask(realId);
     if (res < 0) lastError = res;
     else {
         pthread_mutex_lock(&mutex);
-        for (int i = 0; i < activeTaskCount; i++) {
-            if (activeTaskIds[i] == taskId) {
-                strncpy(g_taskStatus[i], "Downloading", 31);
-                g_taskLastUpdate[i] = (uint64_t)time(NULL);
-                break;
-            }
+        int upd = ResolveSlotIndexLocked(realId);
+        if (upd >= 0) {
+            strncpy(g_taskStatus[upd], "Downloading", 31);
+            g_taskLastUpdate[upd] = (uint64_t)time(NULL);
         }
         pthread_mutex_unlock(&mutex);
     }
@@ -1080,19 +1154,49 @@ int Installer::ResumeTask(int taskId) {
 
 int Installer::StopTask(int taskId) {
     if (!initialized) return -1;
-    int res = sceBgftServiceDownloadStopTask(taskId);
+    pthread_mutex_lock(&mutex);
+    int idx = ResolveSlotIndexLocked(taskId);
+    int realId = (idx >= 0) ? activeTaskIds[idx] : taskId;
+    if (idx >= 0 && realId >= 80000) {
+        taskCancelled[idx] = true;
+        strncpy(g_taskStatus[idx], "Stopped", 31);
+        g_taskLastUpdate[idx] = (uint64_t)time(NULL);
+        pthread_mutex_unlock(&mutex);
+        return 0;
+    }
+    pthread_mutex_unlock(&mutex);
+    if (realId >= 10000) return -2;
+
+    int res = sceBgftServiceDownloadStopTask(realId);
     if (res < 0) lastError = res;
+    else {
+        pthread_mutex_lock(&mutex);
+        int upd = ResolveSlotIndexLocked(realId);
+        if (upd >= 0) {
+            strncpy(g_taskStatus[upd], "Stopped", 31);
+            g_taskLastUpdate[upd] = (uint64_t)time(NULL);
+        }
+        pthread_mutex_unlock(&mutex);
+    }
     return res;
 }
 
 int Installer::UnregisterTask(int taskId) {
     if (!initialized) return -1;
+    pthread_mutex_lock(&mutex);
+    int idx = ResolveSlotIndexLocked(taskId);
+    int realId = (idx >= 0) ? activeTaskIds[idx] : taskId;
+    if (idx >= 0 && realId >= 80000) {
+        taskCancelled[idx] = true;
+    }
+    pthread_mutex_unlock(&mutex);
+
     int res = 0;
-    if (taskId < 10000) {
-        res = sceBgftServiceIntDownloadUnregisterTask(taskId);
+    if (realId < 10000) {
+        res = sceBgftServiceIntDownloadUnregisterTask(realId);
     }
     pthread_mutex_lock(&mutex);
-    RemoveSlotLocked(taskId);
+    RemoveSlotLocked(realId);
     pthread_mutex_unlock(&mutex);
     if (res < 0) lastError = res;
     return res;
@@ -1168,88 +1272,130 @@ int Installer::FindTaskByContentId(const char* contentId) {
 
 bool Installer::GetTaskProgress(int taskId, InstallTask* outTask) {
     if (!initialized || !outTask) return false;
-    bool found = false;
+    int internalIndex = -1;
+    int realId = -1;
+    int resId = 0;
+    uint64_t storedTotal = 0;
+    float storedProgress = 0.0f;
+    char storedStatus[32] = {0};
+
     pthread_mutex_lock(&mutex);
-    for (int i = 0; i < activeTaskCount; i++) {
-        if (activeTaskIds[i] == taskId) {
-            found = true;
-            break;
-        }
+    internalIndex = ResolveSlotIndexLocked(taskId);
+    if (internalIndex >= 0) {
+        realId = activeTaskIds[internalIndex];
+        resId = reservedTaskIds[internalIndex];
+        storedTotal = taskTotalSizes[internalIndex];
+        storedProgress = g_taskProgress[internalIndex];
+        strncpy(storedStatus, g_taskStatus[internalIndex], sizeof(storedStatus) - 1);
     }
     pthread_mutex_unlock(&mutex);
-    if (!found) return false;
+    if (internalIndex < 0) return false;
+
+    if (realId >= 10000) {
+        outTask->taskId = realId;
+        outTask->reservedTaskId = resId;
+        outTask->totalSize = storedTotal;
+        outTask->progress = storedProgress;
+        strncpy(outTask->status, storedStatus, sizeof(outTask->status) - 1);
+        outTask->status[sizeof(outTask->status) - 1] = '\0';
+        return true;
+    }
 
     OrbisBgftTaskProgress progress;
     memset(&progress, 0, sizeof(progress));
-    int res = sceBgftServiceDownloadGetProgress(taskId, &progress);
+    int res = sceBgftServiceDownloadGetProgress(realId, &progress);
     if (res < 0) {
+        if (res == (int)0x80990088 && storedProgress >= 0.95f) {
+            outTask->taskId = realId;
+            outTask->reservedTaskId = resId;
+            outTask->totalSize = storedTotal;
+            outTask->progress = 1.0f;
+            strncpy(outTask->status, "Completed", sizeof(outTask->status) - 1);
+            outTask->status[sizeof(outTask->status) - 1] = '\0';
+            pthread_mutex_lock(&mutex);
+            int upd = ResolveSlotIndexLocked(realId);
+            if (upd >= 0) {
+                g_taskProgress[upd] = 1.0f;
+                strncpy(g_taskStatus[upd], "Completed", 31);
+                g_taskLastUpdate[upd] = (uint64_t)time(NULL);
+            }
+            pthread_mutex_unlock(&mutex);
+            return true;
+        }
         lastError = res;
         return false;
     }
 
-    outTask->taskId = taskId;
-    uint64_t rawTransferred = progress.lengthTotal;
-    if (rawTransferred == 0 && progress.transferredTotal > 0) rawTransferred = progress.transferredTotal;
+    outTask->taskId = realId;
+    outTask->reservedTaskId = resId;
+
+    // Correctly read transferred bytes (transferredTotal / transferred) and total size (lengthTotal / length)
+    uint64_t rawTransferred = progress.transferredTotal;
     if (rawTransferred == 0 && progress.transferred > 0) rawTransferred = progress.transferred;
+    uint64_t bgftTotal = progress.lengthTotal;
+    if (bgftTotal == 0 && progress.length > 0) bgftTotal = progress.length;
 
-    int internalIndex = -1;
-    uint64_t storedTotal = 0;
     uint64_t transferred = rawTransferred;
-
     pthread_mutex_lock(&mutex);
-    for (int i = 0; i < activeTaskCount; i++) {
-        if (activeTaskIds[i] == taskId) {
-            internalIndex = i;
-            storedTotal = taskTotalSizes[i];
-            if (rawTransferred < g_taskLastTransferred[i] && (g_taskLastTransferred[i] - rawTransferred) > 2000000000ULL) {
-                g_taskTransferredOffset[i] += 4294967296ULL;
-            }
-            g_taskLastTransferred[i] = rawTransferred;
-            transferred = rawTransferred + g_taskTransferredOffset[i];
-            break;
+    int idxNow = ResolveSlotIndexLocked(realId);
+    if (idxNow >= 0) {
+        if (bgftTotal > taskTotalSizes[idxNow]) {
+            taskTotalSizes[idxNow] = bgftTotal;
         }
+        storedTotal = taskTotalSizes[idxNow];
+        if (rawTransferred < g_taskLastTransferred[idxNow] && (g_taskLastTransferred[idxNow] - rawTransferred) > 2000000000ULL) {
+            g_taskTransferredOffset[idxNow] += 4294967296ULL;
+        }
+        g_taskLastTransferred[idxNow] = rawTransferred;
+        transferred = rawTransferred + g_taskTransferredOffset[idxNow];
     }
     pthread_mutex_unlock(&mutex);
 
-    uint64_t total = storedTotal > 0 ? storedTotal : progress.length;
+    uint64_t total = (bgftTotal > storedTotal) ? bgftTotal : storedTotal;
+    outTask->totalSize = total;
+
     if (total > 0 && transferred > 0) {
         outTask->progress = (float)transferred / (float)total;
         if (outTask->progress > 1.0f) outTask->progress = 1.0f;
     } else if (progress.localCopyPercent > 0) {
         outTask->progress = (float)progress.localCopyPercent / 100.0f;
+        if (outTask->progress > 1.0f) outTask->progress = 1.0f;
     } else {
         outTask->progress = 0.0f;
     }
 
-    bool isCompleted = (outTask->progress >= 1.0f) || (progress.length > 0 && rawTransferred >= progress.length);
-    bool wasPaused = false;
-    if (internalIndex != -1) {
-        pthread_mutex_lock(&mutex);
-        if (internalIndex < activeTaskCount && activeTaskIds[internalIndex] == taskId) {
-            wasPaused = (strcmp(g_taskStatus[internalIndex], "Paused") == 0);
-        }
-        pthread_mutex_unlock(&mutex);
-    }
+    bool isCompleted = (outTask->progress >= 1.0f) ||
+                       (bgftTotal > 0 && transferred >= bgftTotal) ||
+                       (progress.localCopyPercent >= 100);
+    bool wasPaused = (strcmp(storedStatus, "Paused") == 0);
+    bool wasStopped = (strcmp(storedStatus, "Stopped") == 0);
+
     if (isCompleted) {
         strncpy(outTask->status, "Completed", sizeof(outTask->status) - 1);
         outTask->progress = 1.0f;
     } else if (progress.errorResult != 0) {
         snprintf(outTask->status, sizeof(outTask->status) - 1, "Err:0x%X", progress.errorResult);
+    } else if (wasStopped) {
+        strncpy(outTask->status, "Stopped", sizeof(outTask->status) - 1);
     } else if (wasPaused) {
         strncpy(outTask->status, "Paused", sizeof(outTask->status) - 1);
+    } else if (progress.localCopyPercent > 0 && progress.localCopyPercent < 100) {
+        strncpy(outTask->status, "Installing", sizeof(outTask->status) - 1);
+    } else if (total == 0 && transferred == 0) {
+        strncpy(outTask->status, "Preparing", sizeof(outTask->status) - 1);
     } else {
         strncpy(outTask->status, "Downloading", sizeof(outTask->status) - 1);
     }
+    outTask->status[sizeof(outTask->status) - 1] = '\0';
 
-    if (internalIndex != -1) {
-        pthread_mutex_lock(&mutex);
-        if (internalIndex < activeTaskCount && activeTaskIds[internalIndex] == taskId) {
-            g_taskProgress[internalIndex] = outTask->progress;
-            strncpy(g_taskStatus[internalIndex], outTask->status, 31);
-            g_taskLastUpdate[internalIndex] = (uint64_t)time(NULL);
-        }
-        pthread_mutex_unlock(&mutex);
+    pthread_mutex_lock(&mutex);
+    int upd = ResolveSlotIndexLocked(realId);
+    if (upd >= 0) {
+        g_taskProgress[upd] = outTask->progress;
+        strncpy(g_taskStatus[upd], outTask->status, 31);
+        g_taskLastUpdate[upd] = (uint64_t)time(NULL);
     }
+    pthread_mutex_unlock(&mutex);
     return true;
 }
 

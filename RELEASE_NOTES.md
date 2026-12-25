@@ -1,4 +1,4 @@
-> **Релиз 2.1.0** - *Крупное обновление нативного установщика и менеджера пакетов PKG для PlayStation 4: живой мониторинг температур APU и SoC, многопоточный HTTP-сервер до 8 соединений, проверка двойного места на нескольких томах, 3 вкладки DualShock 4 (очередь, USB, каталог ПК), API запуска, остановки, уведомлений и питания, а также исправление сборки GitHub Actions.*
+> **Релиз 2.1.1** - *Комплексное исправление интерфейса, локализации, сетевого стека HTTP, прогресса BGFT, стабильности и производительности 60 FPS для PlayStation 4: синтез векторных глифов △/□/○, перевод всех статусов (ПАУЗА, ОСТАНОВЛЕНО, НА USB, НА ПК, X - УСТАНОВИТЬ, X - В ОЧЕРЕДЬ, ПО, КБ/МБ/ГБ), переименование колонки в СТАТУС, корректный netPoolId в sceHttpInit, таймауты и проверка HTTP-кодов, фикс перепутанных полей прогресса BGFT, защита от зависаний, фоновый поток телеметрии и USB-сканирования, чистый выход по OPTIONS и автоочистка временных файлов.*
 
 ---
 
@@ -7,10 +7,17 @@
 
 ### Wichtige Änderungen und Verbesserungen
 
-- **APU/SoC-Temperatur und Mehrlaufwerks-Check**: Live-Temperaturanzeige (grün, bernsteinfarben, rot) und überlaufsichere 2x-Speicherprüfung auf `/user` und `/mnt/ext0`.
-- **DualShock-4-Tabs (`L2`/`R2`)**: Wechsel zwischen Aufgabenwarteschlange (5-Punkt-Menü), lokalem USB-Browser (`/mnt/usb0`, `/mnt/usb1`) und PC-SENDER-Katalog (`/api/catalog`).
-- **Nebenläufiger HTTP-Server und Steuer-API**: Bis zu 8 parallele Verbindungen mit eigenem Puffer, `overwrite`-Flag, `hasPatch`-Erkennung sowie Endpunkten `/api/launch`, `/api/kill_app`, `/api/notify`, `/api/power` und `/api/tasks/clear_finished`.
-- **CI-Fix**: `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` behebt den ICU-Absturz von `PkgTool.Core` in GitHub Actions.
+- **Gestochen scharfe DS4-Symbole und 100% Lokalisierung**: 4x4-supersampelte Vektorglyphen für `△`, `□` und `○` in `Century Gothic`, vollständige Übersetzung aller Status (`PAUSIERT`, `GESTOPPT`, `AUF USB`, `AUF PC`, `X - INSTALLIEREN`, `X - WARTESCHLANGE`), Spaltenkopf `STATUS` und `DrawTextClipped` gegen Überläufe.
+- **Stabiler HTTP-Stack und BGFT-Fortschritt**: Gültiger `netPoolId` für `sceHttpInit`, Zeitlimits (5s/15s) und Statuscode-Prüfung für alle Anfragen, Korrektur der vertauschten Felder `transferredTotal` / `lengthTotal` sowie Auflösung von `reservedTaskId` (`80000+`).
+- **60-FPS-Performance und Stabilität**: Hintergrund-Threads für Telemetrie, BGFT-Status und USB-Scans, `MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY`, strenges JSON-Key-Parsing, Cache-Bereinigung für Icons und sauberes Beenden über `OPTIONS`.
+
+### Vollständige Liste der Änderungen
+
+- Synthese von `△` (`U+25B3`), `□` (`U+25A1`) und `○` (`U+25CB`) im Glyphen-Cache (`Graphics.cpp`).
+- 14 neue lokalisierte Strings für alle 6 Sprachen (`Localization.cpp`).
+- Begrenzung des lokalen HTTP-Install-Fallbacks auf 256 MB, Schutz vor ungültigen `sceBgftServiceDownload*`-Aufrufen auf reservierte IDs und Behandlung von `0x80990088`.
+- Automatische Bereinigung verwaister `sppi_pkg_*`- und `icon_*`-Dateien in `/user/app/sppi_temp`.
+- Fallback auf Port `8899` für den PC-Katalog nach UDP-Erkennung und erweiterter `libkernel.sprx`-Fallback in `SystemInfo.cpp`.
 
 </details>
 
@@ -19,10 +26,17 @@
 
 ### Key changes and improvements
 
-- **Live APU/SoC telemetry and multi-volume checks**: Color-coded temperature readout (green <75 C, amber 75-80 C, red >80 C) via dynamic `dlsym` lookup plus overflow-safe 2x free space checks across `/user` and `/mnt/ext0`.
-- **Three DualShock 4 tabs (`L2`/`R2`)**: (1) Tasks queue with 5-item `X` action menu, (2) USB browser for `/mnt/usb0` and `/mnt/usb1`, (3) PC SENDER catalog (`http://<lastSenderIp>:<port>/api/catalog`).
-- **Concurrent HTTP server and console APIs**: Per-connection heap-allocated buffers capped at 8 detached threads, `hasPatch` detection, `overwrite` support, and explicit handlers for `/api/launch`, `/api/kill_app`, `/api/notify`, `/api/power` (reboot, shutdown, rest), and `/api/tasks/clear_finished`.
-- **GitHub Actions CI fix**: Added `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"` to prevent `PkgTool.Core` ICU crashes on Linux runners.
+- **Crisp DS4 glyphs and full localization**: Synthesized 4x4-supersampled `△`, `□`, and `○` glyphs matching `Century Gothic`, localized every status (`PAUSED`, `STOPPED`, `ON USB`, `ON PC`, `X - INSTALL`, `X - QUEUE`, `FW`, `KB/MB/GB`), renamed the action column header to `STATUS`, and added UTF-8 safe `DrawTextClipped`.
+- **Reliable HTTP stack and BGFT progress**: Passed a valid `netPoolId` to `sceHttpInit` (fixing `-1`), added 5s/15s timeouts and HTTP status validation across all requests, fixed swapped `transferredTotal` / `lengthTotal` progress fields, and preserved `reservedTaskId` (`80000+`) across task registration and API calls.
+- **Zero-hitch 60 FPS UI and stability**: Offloaded BGFT polling, `statvfs`, temperature reads, IP retry, and USB scanning to background threads, added `MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY`/`SO_SNDTIMEO`, hardened JSON key matching, pruned stale icon cache entries, and enabled clean exit via `OPTIONS`.
+
+### Full changelog
+
+- Added cached anti-aliased geometric DualShock 4 button glyphs (`0x25B3`, `0x25A1`, `0x25CB`) and `Font::DrawTextClipped` in `Graphics.cpp`.
+- Added 14 new `StringId` entries translated across all 6 languages (`Localization.h/.cpp`).
+- Fixed `HttpHelper_Init` startup order (`sceNetInit` -> `sceNetPoolCreate` -> `sceNetCtlInit` -> `HttpHelper_Init`), skipped redundant `HEAD` requests when `senderSize > 0`, and checked `write()` return values in `PkgUtils.cpp`.
+- Capped local download fallback at 256 MB, cleaned orphaned `/user/app/sppi_temp` files on startup, handled BGFT `0x80990088` completion, and added `sceSystemServiceRequestEnterStandby` fallback for `/api/power`.
+- Defaulted PC catalog port to `8899` after UDP discovery and resolved all `SystemInfo.cpp` symbols via `libkernel.sprx` fallback.
 
 </details>
 
@@ -31,10 +45,16 @@
 
 ### Cambios clave y mejoras
 
-- **Telemetría APU/SoC y volúmenes**: Lectura de temperatura en vivo con colores y comprobación de espacio doble (`2x`) en `/user` y `/mnt/ext0`.
-- **Tres pestañas DualShock 4 (`L2`/`R2`)**: Cola de tareas, navegador USB (`/mnt/usb0`, `/mnt/usb1`) y catálogo remoto del PC `SENDER`.
-- **Servidor HTTP concurrente y nuevas API**: Hasta 8 conexiones simultáneas, `hasPatch`, `overwrite` y comandos `/api/launch`, `/api/kill_app`, `/api/notify`, `/api/power` y `/api/tasks/clear_finished`.
-- **Corrección CI**: `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` corrige el fallo ICU en GitHub Actions.
+- **Glifos DS4 nítidos y localización completa**: Glifos vectoriales `△`, `□` y `○` con supersampling 4x4 en `Century Gothic`, traducción de todos los estados, cabecera `STATUS` y recorte seguro UTF-8 con `DrawTextClipped`.
+- **Red HTTP estable y progreso BGFT corregido**: `netPoolId` válido para `sceHttpInit`, tiempos de espera 5s/15s, validación de códigos HTTP, corrección de `transferredTotal` / `lengthTotal` y soporte de `reservedTaskId`.
+- **60 FPS fluidos y mayor estabilidad**: Hilos en segundo plano para telemetría y escaneo USB, `MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY`, parseo JSON estricto, limpieza de iconos y salida limpia con `OPTIONS`.
+
+### Lista completa de cambios
+
+- Síntesis de `△`, `□` y `○` y función `DrawTextClipped` en `Graphics.cpp`.
+- 14 nuevas claves de traducción en los 6 idiomas (`Localization.cpp`).
+- Límite de 256 MB en el respaldo de descarga local, limpieza de `/user/app/sppi_temp`, manejo de `0x80990088` y respaldo `sceSystemServiceRequestEnterStandby`.
+- Puerto `8899` por defecto para el catálogo PC y resolución de símbolos mediante `libkernel.sprx`.
 
 </details>
 
@@ -43,10 +63,16 @@
 
 ### Changements clés et améliorations
 
-- **Températures APU/SoC et volumes**: Indicateur thermique en direct et vérification d'espace double (`2x`) sur `/user` et `/mnt/ext0`.
-- **Trois onglets DualShock 4 (`L2`/`R2`)**: File de tâches, navigateur USB (`/mnt/usb0`, `/mnt/usb1`) et catalogue PC `SENDER`.
-- **Serveur HTTP concurrent et API**: Jusqu'à 8 connexions parallèles, `hasPatch`, `overwrite` et routes `/api/launch`, `/api/kill_app`, `/api/notify`, `/api/power` et `/api/tasks/clear_finished`.
-- **Correctif CI**: `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` résout l'erreur ICU de `PkgTool.Core`.
+- **Glyphes DS4 nets et localisation complète**: Glyphes vectoriels `△`, `□` et `○` (4x4) harmonisés avec `Century Gothic`, traduction de tous les statuts (`EN PAUSE`, `ARRÊTÉ`, `SUR USB`, `SUR PC`), en-tête `STATUS` et troncature UTF-8 (`DrawTextClipped`).
+- **Pile HTTP fiable et progression BGFT corrigée**: `netPoolId` valide dans `sceHttpInit`, délais 5s/15s, contrôle des codes HTTP, inversion `transferredTotal` / `lengthTotal` corrigée et suivi de `reservedTaskId`.
+- **Fluidité 60 FPS et stabilité**: Threads de fond pour télémétrie et scan USB, `MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY`, parsing JSON strict, purge du cache d'icônes et sortie propre avec `OPTIONS`.
+
+### Liste complète des changements
+
+- Synthèse de `△`, `□` et `○` et `DrawTextClipped` dans `Graphics.cpp`.
+- 14 nouvelles chaînes localisées dans les 6 langues (`Localization.cpp`).
+- Plafond 256 Mo sur le fallback local, nettoyage de `/user/app/sppi_temp`, gestion de `0x80990088` et fallback veille.
+- Port catalogue PC `8899` par défaut après découverte UDP et fallback `libkernel.sprx` dans `SystemInfo.cpp`.
 
 </details>
 
@@ -55,10 +81,16 @@
 
 ### Modifiche principali e miglioramenti
 
-- **Temperature APU/SoC e volumi**: Lettura termica in tempo reale e controllo spazio doppio (`2x`) su `/user` e `/mnt/ext0`.
-- **Tre schede DualShock 4 (`L2`/`R2`)**: Coda attività, browser USB (`/mnt/usb0`, `/mnt/usb1`) e catalogo PC `SENDER`.
-- **Server HTTP multithread e nuove API**: Fino a 8 connessioni simultanee, `hasPatch`, `overwrite` e comandi `/api/launch`, `/api/kill_app`, `/api/notify`, `/api/power` e `/api/tasks/clear_finished`.
-- **Fix CI**: `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` risolve il crash ICU su GitHub Actions.
+- **Glifi DS4 nitidi e localizzazione completa**: Glifi `△`, `□` e `○` con supersampling 4x4 in `Century Gothic`, traduzione di tutti gli stati, intestazione `STATUS` e taglio sicuro UTF-8 (`DrawTextClipped`).
+- **Stack HTTP affidabile e progresso BGFT corretto**: `netPoolId` valido in `sceHttpInit`, timeout 5s/15s, controllo codici HTTP, correzione campi `transferredTotal` / `lengthTotal` e gestione `reservedTaskId`.
+- **60 FPS fluidi e stabilità**: Thread in background per telemetria e scansione USB, `MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY`, parsing JSON rigoroso, pulizia cache icone e uscita pulita con `OPTIONS`.
+
+### Elenco completo delle modifiche
+
+- Sintesi di `△`, `□` e `○` e `DrawTextClipped` in `Graphics.cpp`.
+- 14 nuove stringhe tradotte nelle 6 lingue (`Localization.cpp`).
+- Limite 256 MB per fallback locale, pulizia `/user/app/sppi_temp`, gestione `0x80990088` e fallback standby.
+- Porta catalogo PC `8899` predefinita e fallback `libkernel.sprx` in `SystemInfo.cpp`.
 
 </details>
 
@@ -67,10 +99,16 @@
 
 ### Principais mudanças e melhorias
 
-- **Telemetria APU/SoC e volumes**: Temperatura ao vivo com cores e verificação de espaço 2x em `/user` e `/mnt/ext0`.
-- **Três abas DualShock 4 (`L2`/`R2`)**: Fila de tarefas, navegador USB (`/mnt/usb0`, `/mnt/usb1`) e catálogo PC `SENDER`.
-- **Servidor HTTP simultâneo e novas APIs**: Até 8 conexões paralelas, `hasPatch`, `overwrite` e rotas `/api/launch`, `/api/kill_app`, `/api/notify`, `/api/power` e `/api/tasks/clear_finished`.
-- **Correção de CI**: `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` corrige falha de ICU no `PkgTool.Core`.
+- **Glifos DS4 nítidos e localização completa**: Glifos `△`, `□` e `○` com supersampling 4x4 em `Century Gothic`, tradução de todos os status, cabeçalho `STATUS` e corte seguro UTF-8 (`DrawTextClipped`).
+- **HTTP estável e progresso BGFT corrigido**: `netPoolId` válido em `sceHttpInit`, timeouts 5s/15s, validação de status HTTP, correção de `transferredTotal` / `lengthTotal` e suporte a `reservedTaskId`.
+- **60 FPS suaves e estabilidade**: Threads em segundo plano para telemetria e USB, `MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY`, JSON estrito, limpeza do cache de ícones e saída limpa por `OPTIONS`.
+
+### Lista completa de mudanças
+
+- Síntese de `△`, `□` e `○` e `DrawTextClipped` em `Graphics.cpp`.
+- 14 novas strings nos 6 idiomas (`Localization.cpp`).
+- Limite de 256 MB no fallback local, limpeza de `/user/app/sppi_temp`, tratamento de `0x80990088` e fallback de modo de espera.
+- Porta padrão `8899` para catálogo PC e fallback `libkernel.sprx` em `SystemInfo.cpp`.
 
 </details>
 
@@ -79,10 +117,16 @@
 
 ### Thay đổi chính và cải tiến
 
-- **Nhiệt độ APU/SoC và kiểm tra dung lượng**: Hiển thị nhiệt độ trực tiếp theo màu và kiểm tra trống 2x trên `/user` và `/mnt/ext0`.
-- **Ba tab DualShock 4 (`L2`/`R2`)**: Hàng đợi tác vụ, duyệt USB (`/mnt/usb0`, `/mnt/usb1`) và danh mục PC `SENDER`.
-- **Máy chủ HTTP đa luồng và API mới**: Tối đa 8 kết nối song song, `hasPatch`, `overwrite` cùng các lệnh `/api/launch`, `/api/kill_app`, `/api/notify`, `/api/power` và `/api/tasks/clear_finished`.
-- **Sửa lỗi CI**: Thêm `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` khắc phục lỗi ICU của `PkgTool.Core`.
+- **Ký hiệu DS4 sắc nét và Việt hóa/bản địa hóa đầy đủ**: Vẽ vector `△`, `□`, `○` chống răng cưa 4x4 khớp `Century Gothic`, dịch toàn bộ trạng thái, đổi tiêu đề cột thành `STATUS` và cắt chữ an toàn UTF-8 (`DrawTextClipped`).
+- **HTTP ổn định và sửa lỗi tiến trình BGFT**: Truyền `netPoolId` hợp lệ vào `sceHttpInit`, thêm timeout 5s/15s, kiểm tra mã HTTP, sửa đảo trường `transferredTotal` / `lengthTotal` và giữ `reservedTaskId`.
+- **60 FPS mượt mà và ổn định**: Đẩy tác vụ telemetri và quét USB sang luồng nền, thêm `MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY`, khớp khóa JSON chặt chẽ, dọn cache icon và thoát sạch bằng `OPTIONS`.
+
+### Danh sách thay đổi đầy đủ
+
+- Bổ sung glyph `△`, `□`, `○` và `DrawTextClipped` trong `Graphics.cpp`.
+- Thêm 14 chuỗi mới cho cả 6 ngôn ngữ (`Localization.cpp`).
+- Giới hạn fallback tải nội bộ 256 MB, dọn `/user/app/sppi_temp`, xử lý `0x80990088` và fallback chế độ nghỉ.
+- Mặc định cổng `8899` cho danh mục PC và fallback `libkernel.sprx` trong `SystemInfo.cpp`.
 
 </details>
 
@@ -91,10 +135,16 @@
 
 ### Ключавыя змены і паляпшэнні
 
-- **Тэмпературы APU і SoC, тамы**: Жывы індыкатар тэмпературы (зялёны, бурштынавы, чырвоны) і праверка падвойнага вольнага месца (`2x`) на `/user` і `/mnt/ext0`.
-- **Тры ўкладкі DualShock 4 (`L2`/`R2`)**: Чарга задач (меню з 5 пунктаў), USB-браўзер (`/mnt/usb0`, `/mnt/usb1`) і каталог ПК `SENDER`.
-- **Шматпаточны HTTP-сервер і API**: Да 8 паралельных злучэнняў без гонак памяці, `hasPatch`, `overwrite` і маршруты `/api/launch`, `/api/kill_app`, `/api/notify`, `/api/power`, `/api/tasks/clear_finished`.
-- **Выпраўленне CI**: `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` ліквідуе збой ICU у GitHub Actions.
+- **Выразныя сімвалы DS4 і поўная лакалізацыя**: Вектарныя гліфы `△`, `□`, `○` (4x4) у стылі `Century Gothic`, пераклад усіх статусаў, загаловак слупка `СТАТУС` і бяспечнае абрэзванне UTF-8 (`DrawTextClipped`).
+- **Надзейны HTTP і выпраўленне прагрэсу BGFT**: Валідны `netPoolId` у `sceHttpInit`, таймаўты 5с/15с, праверка HTTP-кодаў, выпраўленне палёў `transferredTotal` / `lengthTotal` і захаванне `reservedTaskId`.
+- **Плыўныя 60 FPS і стабільнасць**: Фонавыя патокі для тэлеметрыі і USB, `MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY`, строгі парсінг JSON, ачыстка кэша іконак і карэктны выхад праз `OPTIONS`.
+
+### Поўны спіс зменаў
+
+- Сінтэз `△`, `□`, `○` і `DrawTextClipped` у `Graphics.cpp`.
+- 14 новых радкоў лакалізацыі для ўсіх 6 моў (`Localization.cpp`).
+- Ліміт 256 МБ для лакальнай загрузкі, ачыстка `/user/app/sppi_temp`, апрацоўка `0x80990088` і рэзервовы выклік рэжыму спакою.
+- Порт каталога ПК `8899` па змаўчанні і рэзервовая загрузка `libkernel.sprx`.
 
 </details>
 
@@ -103,21 +153,17 @@
 
 ### Ключевые изменения и улучшения
 
-- **Живая телеметрия температур APU и SoC и томов**: Добавлено динамическое чтение температур через `dlsym` и `sceKernelLoadStartModule` с цветовой индикацией (зеленый до 75 C, янтарный 75-80 C, красный выше 80 C), а также безопасная проверка двойного свободного места (`2x`) на `/user` и `/mnt/ext0`.
-- **Три вкладки управления DualShock 4 (`L2`/`R2`)**: Реализованы переключение между очередью задач (5-пунктовое меню по `X`: пауза, продолжение, остановка, удаление, очистка завершенных), браузером локальных PKG на `/mnt/usb0` и `/mnt/usb1`, и сетевым каталогом активного ПК `SENDER` (`/api/catalog`).
-- **Потокобезопасный HTTP-сервер и расширенный API**: Переход на динамический буфер на каждое соединение (до 8 одновременных потоков), снятие `O_NONBLOCK` с принятых сокетов, флаг `hasPatch` в `/apps/list`, поддержка `overwrite`, явные обработчики `/api/launch`, `/api/kill_app`, `/api/notify`, `/api/power` (`reboot`, `shutdown`, `rest` с задержкой 300 мс) и `/api/tasks/clear_finished`.
-- **Исправление GitHub Actions CI**: В `.github/workflows/build.yml` добавлена переменная `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"`, устраняющая сбой `PkgTool.Core` из-за отсутствия ICU на сборочных раннерах.
+- **Четкие символы DualShock 4 и 100% локализация**: Синтез векторных антиалиасинговых глифов `△`, `□` и `○` (4x4) под высоту и толщину `Century Gothic`, перевод всех статусов (`ПАУЗА`, `ОСТАНОВЛЕНО`, `НА USB`, `НА ПК`, `X - УСТАНОВИТЬ`, `X - В ОЧЕРЕДЬ`, `ПО`, `КБ`/`МБ`/`ГБ`), переименование колонки `Установить` в `СТАТУС` на вкладках USB и каталога ПК, а также безопасное усечение длинных строк `DrawTextClipped`.
+- **Исправление сетевого стека HTTP и прогресса BGFT**: Инициализация `sceNetPoolCreate` до `HttpHelper_Init` с передачей валидного `netPoolId` в `sceHttpInit` (вместо `-1`), единые таймауты 5с/15с и проверка HTTP-статусов во всех функциях, исправление перепутанных полей `transferredTotal` / `lengthTotal` в `GetTaskProgress` и сохранение `reservedTaskId` (`80000+`) при привязке к BGFT.
+- **Плавность 60 FPS и устранение падений**: Вынос опроса BGFT, `statvfs`, температур, повторной проверки IP и сканирования USB в фоновые потоки (убраны микрофризы UI), защита сокетов (`MSG_NOSIGNAL`, `SO_NOSIGPIPE`, `TCP_NODELAY`, `SO_SNDTIMEO`), строгий поиск ключей JSON, очистка кэша иконок и корректный выход по кнопке `OPTIONS`.
 
 ### Полный список изменений
 
-- `STORM PS4 PKG INSTALLER/Makefile`, `sce_sys/param.sfo`: Повышение версии до `2.1.0`.
-- `.github/workflows/build.yml`: Добавлен `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"`.
-- `include/SystemInfo.h`, `source/SystemInfo.cpp`: Температуры APU/SoC, `SystemInfo_GetDefaultInstallVolume`, `SystemInfo_HasDoubleSpace` и удаление дублирующего объявления `OrbisKernelSwVersion`.
-- `include/Installer.h`, `source/Installer.cpp`: `hasPatch`, `overwrite`, `LaunchApp`, `KillApp`, `InstallLocalPkg`, `ClearFinishedTasks` и статус `Paused`.
-- `include/HttpHelper.h`, `source/HttpHelper.cpp`: Добавлен `HttpHelper_GetText` с таймаутами 3 с и динамическим разрешением `sceHttpSetRecvTimeOut`.
-- `include/WebServer.h`, `source/WebServer.cpp`: Потоковый прием до 8 соединений, расширение `/api/discover`, `/system/info`, `/apps/list`, добавление `/api/launch`, `/api/kill_app`, `/api/notify`, `/api/power`, `/api/tasks/clear_finished` и `WebServer_GetLastSender`.
-- `include/Localization.h`, `source/Localization.cpp`: Обновление заголовка до `2.1.0` и 11 новых ключей локализации для всех 6 встроенных языков.
-- `source/minimal_main.cpp`: Интерфейс с 3 вкладками DualShock 4, живым индикатором APU/SoC и отображением томов.
+- Добавлен синтез геометрических глифов `0x25B3` (`△`), `0x25A1` (`□`) и `0x25CB` (`○`) с кэшированием и метод `Font::DrawTextClipped` в `Graphics.h/.cpp`.
+- Добавлены 14 новых строк локализации для всех 6 встроенных языков (`Localization.h/.cpp`).
+- Убран лишний `HEAD`-запрос в `ProcessReservedInstall` при известном `senderSize`, ограничена локальная загрузка-резерв лимитом 256 МБ, добавлена защита от вызовов BGFT для виртуальных ID (`>= 10000`) и обработка завершения `0x80990088`.
+- Добавлена проверка `write()` в `PkgUtils.cpp` и очистка устаревших файлов `sppi_pkg_*` / `icon_*` в `/user/app/sppi_temp` при старте.
+- Добавлен порт `8899` по умолчанию для каталога ПК после UDP-поиска, резервный символ `sceSystemServiceRequestEnterStandby` в `/api/power` и общий fallback-поиск символов через `libkernel.sprx` в `SystemInfo.cpp`.
 
 </details>
 
@@ -126,10 +172,16 @@
 
 ### Ключові зміни та покращення
 
-- **Телеметрія APU/SoC і томів**: Живий індикатор температури (зелений, бурштиновий, червоний) та перевірка подвійного вільного місця (`2x`) на `/user` і `/mnt/ext0`.
-- **Три вкладки DualShock 4 (`L2`/`R2`)**: Черга завдань, USB-браузер (`/mnt/usb0`, `/mnt/usb1`) і каталог ПК `SENDER`.
-- **Багатопотоковий HTTP-сервер і API**: До 8 паралельних з'єднань, `hasPatch`, `overwrite` та команди `/api/launch`, `/api/kill_app`, `/api/notify`, `/api/power`, `/api/tasks/clear_finished`.
-- **Виправлення CI**: `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` усуває збій ICU в GitHub Actions.
+- **Чіткі символи DS4 і повна локалізація**: Векторні гліфи `△`, `□`, `○` (4x4) у стилі `Century Gothic`, переклад усіх статусів, заголовок колонки `СТАТУС` та безпечне обрізання UTF-8 (`DrawTextClipped`).
+- **Надійний HTTP і виправлення прогресу BGFT**: Валідний `netPoolId` у `sceHttpInit`, таймаути 5с/15с, перевірка HTTP-кодів, виправлення полів `transferredTotal` / `lengthTotal` і збереження `reservedTaskId`.
+- **Плавні 60 FPS і стабільність**: Фонові потоки для телеметрії та USB, `MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY`, суворий парсинг JSON, очищення кешу іконок та вихід через `OPTIONS`.
+
+### Повний список змін
+
+- Синтез `△`, `□`, `○` і `DrawTextClipped` у `Graphics.cpp`.
+- 14 нових рядків локалізації для всіх 6 мов (`Localization.cpp`).
+- Ліміт 256 МБ для локального завантаження, очищення `/user/app/sppi_temp`, обробка `0x80990088` і резервний режим сну.
+- Порт каталогу ПК `8899` за замовчуванням і резервний пошук символів через `libkernel.sprx`.
 
 </details>
 
@@ -138,10 +190,16 @@
 
 ### اہم تبدیلیاں اور بہتری
 
-- APU/SoC درجہ حرارت کا لائیو اشارہ اور `/user` و `/mnt/ext0` پر 2x خالی جگہ کی جانچ۔
-- `L2`/`R2` سے تین DualShock 4 ٹیبز: قطار، USB براؤزر اور PC `SENDER` کیٹلاگ۔
-- 8 متوازی کنکشن والا HTTP سرور، `hasPatch`، `overwrite` اور `/api/launch`، `/api/kill_app`، `/api/notify`، `/api/power` APIs۔
-- GitHub Actions CI کے ICU مسئلے کا حل۔
+- **واضح DS4 علامات اور مکمل لوکلائزیشن**: `Century Gothic` کے مطابق 4x4 ویکٹر گلفس `△`, `□`, `○`، تمام اسٹیٹس کا ترجمہ، کالم کا عنوان `STATUS` اور محفوظ UTF-8 تراش (`DrawTextClipped`)۔
+- **مستحکم HTTP اور درست BGFT پیش رفت**: `sceHttpInit` میں درست `netPoolId`، 5s/15s ٹائم آؤٹ، HTTP کوڈ کی جانچ، `transferredTotal` / `lengthTotal` کی اصلاح اور `reservedTaskId` سپورٹ۔
+- **60 FPS روانی اور استحکام**: ٹیلی میٹری اور USB اسکین پس منظر تھریڈز میں، `MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY`، سخت JSON پارسنگ، آئیکن کیش صفائی اور `OPTIONS` سے صاف بند ہونا۔
+
+### تبدیلیوں کی مکمل فہرست
+
+- `Graphics.cpp` میں `△`, `□`, `○` گلفس اور `DrawTextClipped` کا اضافہ۔
+- تمام 6 زبانوں کے لیے 14 نئی لوکلائزیشن سطرین (`Localization.cpp`)۔
+- مقامی فال بیک کی 256 MB حد، `/user/app/sppi_temp` کی صفائی، `0x80990088` ہینڈلنگ اور اسٹینڈ بائی فال بیک۔
+- UDP دریافت کے بعد PC کیٹلاگ کا ڈیفالٹ پورٹ `8899` اور `libkernel.sprx` فال بیک۔
 
 </details>
 
@@ -150,10 +208,16 @@
 
 ### التغييرات الرئيسية والتحسينات
 
-- مؤشر حي لحرارة APU و SoC وفحص المساحة المضاعفة (`2x`) على `/user` و `/mnt/ext0`.
-- ثلاث تبويبات DualShock 4 (`L2`/`R2`): قائمة المهام، متصفح USB وكتالوج الحاسوب `SENDER`.
-- خادم HTTP يدعم 8 اتصالات متزامنة مع `hasPatch` و `overwrite` ومسارات `/api/launch` و `/api/kill_app` و `/api/notify` و `/api/power`.
-- إصلاح خطأ ICU في GitHub Actions بإضافة `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`.
+- **رموز DS4 واضحة وتعريب شامل**: توليد رموز `△` و `□` و `○` بدقة 4x4 متوافقة مع `Century Gothic` وترجمة جميع الحالات وتغيير عنوان العمود إلى `STATUS` وقص النص بأمان (`DrawTextClipped`).
+- **استقرار HTTP وإصلاح تقدم BGFT**: تمرير `netPoolId` صالح إلى `sceHttpInit` ومهلات 5s/15s والتحقق من رموز HTTP وإصلاح تبديل `transferredTotal` / `lengthTotal` والحفاظ على `reservedTaskId`.
+- **سلاسة 60 FPS واستقرار أعلى**: نقل القياسات وفحص USB إلى خيوط خلفية وإضافة `MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY` ومطابقة مفاتيح JSON بصرامة وتنظيف ذاكرة الأيقونات والخروج النظيف عبر `OPTIONS`.
+
+### القائمة الكاملة للتغييرات
+
+- إضافة توليد رموز `△` و `□` و `○` ودالة `DrawTextClipped` في `Graphics.cpp`.
+- إضافة 14 نصا جديدا للغات الست (`Localization.cpp`).
+- حد 256 ميجابايت للتنزيل المحلي البديل وتنظيف `/user/app/sppi_temp` ومعالجة `0x80990088` ووضع السكون البديل.
+- اعتماد المنفذ `8899` لكتالوج الحاسوب بعد الاكتشاف التلقائي والبحث البديل عبر `libkernel.sprx`.
 
 </details>
 
@@ -162,10 +226,16 @@
 
 ### मुख्य बदलाव और सुधार
 
-- लाइव APU/SoC तापमान संकेतक और `/user` व `/mnt/ext0` पर 2x खाली स्थान जांच।
-- `L2`/`R2` से तीन DualShock 4 टैब: कतार, USB ब्राउज़र और PC `SENDER` कैटलॉग।
-- 8 समानांतर कनेक्शन HTTP सर्वर, `hasPatch`, `overwrite` और `/api/launch`, `/api/kill_app`, `/api/notify`, `/api/power` API।
-- GitHub Actions में `PkgTool.Core` ICU क्रैश का समाधान।
+- **स्पष्ट DS4 प्रतीक और पूर्ण स्थानीयकरण**: `Century Gothic` के अनुरूप 4x4 एंटी-अलियास्ड `△`, `□`, `○` ग्लीफ, सभी स्थितियों का अनुवाद, कॉलम शीर्षक `STATUS` और सुरक्षित UTF-8 क्लिपिंग (`DrawTextClipped`)।
+- **स्थिर HTTP और सही BGFT प्रगति**: `sceHttpInit` में मान्य `netPoolId`, 5s/15s टाइमआउट, HTTP कोड जांच, `transferredTotal` / `lengthTotal` सुधार और `reservedTaskId` समर्थन।
+- **60 FPS स्मूथनेस और स्थिरता**: टेलीमेट्री और USB स्कैन बैकग्राउंड थ्रेड में, `MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY`, सख्त JSON की-मिलान, आइकन कैश सफाई और `OPTIONS` से साफ बाहर निकलना।
+
+### परिवर्तनों की पूरी सूची
+
+- `Graphics.cpp` में `△`, `□`, `○` ग्लीफ और `DrawTextClipped` जोड़ा गया।
+- सभी 6 भाषाओं के लिए 14 नई लोकेलाइजेशन प्रविष्टियां (`Localization.cpp`)।
+- लोकल डाउनलोड फॉलबैक पर 256 MB सीमा, `/user/app/sppi_temp` की सफाई, `0x80990088` हैंडलिंग और स्टैंडबाय फॉलबैक।
+- UDP खोज के बाद PC कैटलॉग पोर्ट `8899` और `libkernel.sprx` फॉलबैक।
 
 </details>
 
@@ -174,10 +244,16 @@
 
 ### প্রধান পরিবর্তন ও উন্নতি
 
-- লাইভ APU/SoC তাপমাত্রা সূচক এবং `/user` ও `/mnt/ext0` এ 2x ফাঁকা স্থান যাচাই।
-- `L2`/`R2` দিয়ে তিনটি DualShock 4 ট্যাব: সারি, USB ব্রাউজার ও PC `SENDER` ক্যাটালগ।
-- 8 সমান্তরাল সংযোগসহ HTTP সার্ভার, `hasPatch`, `overwrite` এবং `/api/launch`, `/api/kill_app`, `/api/notify`, `/api/power` API।
-- GitHub Actions-এ ICU ত্রুটির সমাধান।
+- **স্পষ্ট DS4 চিহ্ন ও সম্পূর্ণ লোকালাইজেশন**: `Century Gothic` এর সাথে মানানসই 4x4 ভেক্টর `△`, `□`, `○` গ্লিফ, সব স্ট্যাটাসের অনুবাদ, কলাম হেডার `STATUS` এবং নিরাপদ UTF-8 ক্লিপিং (`DrawTextClipped`)।
+- **স্থিতিশীল HTTP ও সঠিক BGFT অগ্রগতি**: `sceHttpInit`-এ বৈধ `netPoolId`, 5s/15s টাইমআউট, HTTP স্ট্যাটাস যাচাই, `transferredTotal` / `lengthTotal` সংশোধন ও `reservedTaskId` সমর্থন।
+- **60 FPS মসৃণতা ও স্থিতিশীলতা**: ব্যাকগ্রাউন্ড থ্রেডে টেলিমেট্রি ও USB স্ক্যান, `MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY`, কঠোর JSON পার্সিং, আইকন ক্যাশ পরিষ্কার ও `OPTIONS`-এ পরিষ্কার প্রস্থান।
+
+### পরিবর্তনের সম্পূর্ণ তালিকা
+
+- `Graphics.cpp`-এ `△`, `□`, `○` গ্লিফ ও `DrawTextClipped` যুক্ত করা হয়েছে।
+- 6টি ভাষায় 14টি নতুন স্ট্রিং (`Localization.cpp`)।
+- লোকাল ফলোব্যাকে 256 MB সীমা, `/user/app/sppi_temp` পরিষ্কার, `0x80990088` হ্যান্ডলিং ও স্ট্যান্ডবাই ফলোব্যাক।
+- UDP আবিষ্কারের পর PC ক্যাটালগ পোর্ট `8899` ও `libkernel.sprx` ফলোব্যাক।
 
 </details>
 
@@ -186,10 +262,16 @@
 
 ### 主な変更点と改善
 
-- **APU/SoC 温度と 2 倍空き容量チェック**: 動的 `dlsym` による温度表示（緑・琥珀・赤）と `/user`・`/mnt/ext0` の空き容量チェックを追加。
-- **3 つの DualShock 4 タブ (`L2`/`R2`)**: キュー管理、USB ブラウザ (`/mnt/usb0`, `/mnt/usb1`)、PC `SENDER` カタログを切替可能。
-- **最大 8 接続 HTTP サーバーと制御 API**: `hasPatch`、`overwrite`、`/api/launch`、`/api/kill_app`、`/api/notify`、`/api/power`、`/api/tasks/clear_finished` を追加。
-- **CI 修正**: `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` により `PkgTool.Core` の ICU クラッシュを解消。
+- **鮮明な DS4 記号と完全ローカライズ**: `Century Gothic` に合わせた 4x4 スーパーサンプリングの `△`・`□`・`○` グリフを生成し、全ステータス（`一時停止`、`停止`、`USB 内`、`PC 上` 等）を翻訳、列見出しを `STATUS` に統一し、`DrawTextClipped` を追加。
+- **安定した HTTP と BGFT 進捗修正**: `sceHttpInit` に有効な `netPoolId` を渡し、全通信へ 5s/15s タイムアウトと HTTP ステータス検証を追加。`transferredTotal` / `lengthTotal` の入れ違いを修正し、`reservedTaskId` (`80000+`) を保持。
+- **60 FPS の快適動作と安定性**: テレメトリ・BGFT 取得・USB スキャンをバックグラウンドスレッドへ移行。`MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY`、厳密な JSON キー一致、アイコンキャッシュ整理、`OPTIONS` での安全終了を実装。
+
+### 全変更一覧
+
+- `Graphics.cpp` に `△`・`□`・`○` 記号合成と `DrawTextClipped` を追加。
+- 全 6 言語向けに 14 件の翻訳キーを追加 (`Localization.cpp`)。
+- ローカル保存フォールバックを 256 MB 上限に制限、起動時の `/user/app/sppi_temp` 掃除、`0x80990088` 完了判定、スタンバイ API フォールバックを追加。
+- UDP 検出後の PC カタログ標準ポート `8899` と `libkernel.sprx` フォールバックを追加。
 
 </details>
 
@@ -198,18 +280,24 @@
 
 ### 核心更新与优化
 
-- **APU/SoC 实时温度与双倍空间校验**: 动态读取温度并分级着色，同时在 `/user` 和 `/mnt/ext0` 上进行溢出安全的 `2x` 空间检查。
-- **DualShock 4 三标签页 (`L2`/`R2`)**: 支持在任务队列、USB 本地浏览 (`/mnt/usb0`, `/mnt/usb1`) 和电脑 `SENDER` 目录间快速切换。
-- **8 并发 HTTP 服务与远程控制 API**: 独立连接缓冲、支持 `hasPatch`、`overwrite`，并新增 `/api/launch`、`/api/kill_app`、`/api/notify`、`/api/power` 与 `/api/tasks/clear_finished`。
-- **修复 CI 构建**: 添加 `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` 解决 GitHub Actions 中 `PkgTool.Core` 的 ICU 崩溃。
+- **清晰 DS4 符号与完整本地化**: 合成与 `Century Gothic` 匹配的 4x4 抗锯齿 `△`、`□`、`○` 图标字形，翻译全部状态（`已暂停`、`已停止`、`USB 本地`、`PC 远程`、`X - 安装`、`X - 加入队列` 等），列标题统一为 `STATUS`，并增加 UTF-8 安全的 `DrawTextClipped`。
+- **修复 HTTP 网络栈与 BGFT 进度**: 在 `sceHttpInit` 前创建并传入有效 `netPoolId`（修复 `-1`），为所有请求增加 5s/15s 超时与状态码校验，修复 `transferredTotal` / `lengthTotal` 字段混淆，并在任务注册后保留 `reservedTaskId` (`80000+`)。
+- **60 FPS 流畅度与稳定性**: 将 BGFT 轮询、`statvfs`、温度读取与 USB 扫描移至后台线程，增加 `MSG_NOSIGNAL`/`SO_NOSIGPIPE`/`TCP_NODELAY`，严格匹配 JSON 键名，清理过期图标缓存，并支持按 `OPTIONS` 干净退出。
+
+### 完整变更列表
+
+- 在 `Graphics.cpp` 中新增 `△`、`□`、`○` 矢量合成与 `DrawTextClipped`。
+- 在全部 6 种语言中新增 14 条翻译词条 (`Localization.cpp`)。
+- 本地下载回退限制为 256 MB，启动时清理 `/user/app/sppi_temp` 残留文件，处理 `0x80990088` 完成状态并增加待机 API 回退。
+- UDP 发现后 PC 目录默认端口设为 `8899`，并在 `SystemInfo.cpp` 中统一通过 `libkernel.sprx` 回退解析符号。
 
 </details>
 
 <details>
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- 📁 **Прикрепленные файлы**: `STORM_PS4_PKG_INSTALLER_2.1.0.pkg` доступен в секции **Assets** ниже.
-- 🛡️ **Контроль целостности**: `SHA-256`: `47beec566d9a09a420d359fdbbe4a810cb057ea6945513091ef47a1d5a4260da` (7 667 712 байт, 7.31 МБ).
+- 📁 **Прикрепленные файлы**: `STORM_PS4_PKG_INSTALLER_2.1.1.pkg` доступен в секции **Assets** ниже.
+- 🛡️ **Контроль целостности**: Контрольная сумма SHA-256 будет добавлена после сборки пакета в GitHub Actions.
 - 💻 **Установка**: Скопируйте PKG в корень USB-накопителя (`exFAT` / `FAT32`) и установите через `Debug Settings` -> `Game` -> `Package Installer`.
 
 </details>
