@@ -1,42 +1,42 @@
-> 💡 **Релиз 1.60** — *Сетевой менеджер и установщик PKG-пакетов для PlayStation 4 по локальной сети.*
+> 💡 **Релиз 2.0.0** - *Крупное обновление нативного установщика и менеджера пакетов PKG для PlayStation 4 с исправлением ошибок на прошивке 9.00 и поддержкой всех актуальных версий системного ПО.*
 
 ---
 
 ### 🚀 Ключевые изменения и улучшения
-- 🌟 **[Мониторинг хранилища]**: Интеграция дискового анализатора раздела `/user` через `statvfs`/`statfs` с графическим 3D-индикатором памяти и предупреждением о нехватке места.
-- 🌟 **[Pre-flight Space Check]**: Предварительная проверка доступного дискового пространства перед постановкой в очередь BGFT для предотвращения системных ошибок `0x80990004`.
-- 🌟 **[Аппаратный детект PS4 Pro]**: Автоматическое определение ревизии консоли (PS4 Pro / Neo vs Fat/Slim) через `sceKernelIsNeoMode()` и определение версии ПО через `sceKernelGetSystemSwVersion`.
-- 🌟 **[Тройной сетевой порт]**: Одновременная работа портов `12813` (STORM REST API), `12800` (RPI Flat_z) и `12801` (PackageFlow / playstation_installer).
-- 🌟 **[Интерфейс]**: Сбалансированная группировка шапки 115px и блока статистики над таблицей без взаимных наложений элементов.
-- 🌟 **[Локализация]**: 100% поддержка 6 языков (RU, EN, DE, FR, ZH, JA) с автоопределением языка системы Orbis OS.
+
+- 🌟 **[Исправление определения прошивки и языка (Issue #1)]**: Исправлено переполнение стека при вызове `sceKernelGetSystemSwVersion` (корректная 64-байтная структура `OrbisKernelSwVersion`), динамическое разрешение `sysctlbyname` через `dlsym` и загрузка модуля `SystemService` до инициализации локализации.
+- 🌟 **[Плавность интерфейса и отклик DualShock 4]**: Внедрены кэш глифов шрифтов, предварительно подготовленный фоновый буфер 1920x1080 и полная выборка 64 буферизованных событий контроллера за кадр без потерь нажатий.
+- 🌟 **[Стабильная очередь и чтение HTTP]**: Полная циклическая буферизация HTTP-запросов до 64 КБ по заголовку `Content-Length`, вынос установки в отдельный асинхронный рабочий поток `InstallWorkerThread` и исправление утечки слота при повторной установке.
+- 🌟 **[Автообнаружение и расширенный API]**: Добавлены UDP-маяк `12814` (`STORM_PS4_DISCOVER`), эндпоинты `/api/discover`, `/apps/list`, `/api/apps/list`, `/apps/title/{id}`, `/apps/remove`, `/api/saves/list` и мониторинг всех томов (`/user`, `/mnt/ext0`, `/mnt/usb0`, `/mnt/usb1`).
+- 🌟 **[Новый фирменный дизайн и поддержка всех прошивок]**: Обновлены иконка и фоновые изображения в стиле STORM, некритичная инициализация `libjbc` и полная совместимость с `STORM PS4 PKG SENDER 2.0.0`.
 
 <details>
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
-- 🔹 **[Системный модуль]**: Создан высокопроизводительный модуль `SystemInfo` для сбора аппаратных и дисковых метрик консоли.
-- 🔹 **[Сетевой демон]**: Добавлены эндпоинты `/ping`, `/system/info`, `/storage`, `/install/capabilities`, `/install/pair`, `/install/jobs` для совместимости с ПК-клиентами.
-- 🔹 **[Защита от сбоев]**: Блокировка переполнения диска и корректная обработка ошибок до передачи задач демону `libSceBgft`.
-- 🔹 **[Кроссплатформенная сборка]**: Адаптирован `Makefile` для бесшовной сборки как под Windows, так и под Linux / GitHub Actions CI.
+- 🔹 **SystemInfo**: Исправлен вывод версии прошивки (например, корректное отображение 9.00 вместо 11.00), добавлены динамический поиск `GoldHEN` и подсчет свободного места на всех дисках.
+- 🔹 **Localization**: Инициализация системного модуля `ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE` перенесена до чтения языка системы, добавлены строки автообнаружения и подсказок управления.
+- 🔹 **Graphics**: Постоянный кэш глифов (`std::unordered_map`), быстрое целочисленное смешивание альфа-канала и предрендеренный буфер фона.
+- 🔹 **Installer и PkgUtils**: Полноценный парсер `param.sfo` (`APP_VER`, `VERSION`, `CONTENT_ID`), асинхронная связка `ReserveInstallSlot` и `ProcessReservedInstall`, сканирование `/user/appmeta` и `/mnt/ext0/user/appmeta`, генерация JSON-списков приложений и сохранений.
+- 🔹 **WebServer**: Порты `12813`, `12800`, `12801` и UDP `12814` с корректным парсингом фрагментированных TCP-пакетов.
 
 </details>
 
 <details>
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-- 🔸 **Storage Monitor**: Real-time `/user` partition space tracking with gauge bar and low-space warning.
-- 🔸 **Pre-flight Space Check**: Prevents BGFT error `0x80990004` by validating free space before queueing downloads.
-- 🔸 **PS4 Pro Hardware Detection**: Native detection of Neo mode and firmware version.
-- 🔸 **Triple Port Server**: Simultaneous listening on ports 12813 (STORM API), 12800 (RPI), and 12801 (PackageFlow).
-- 🔸 **Grouped UI**: Clean layout with separate system info, network status, storage gauge, and queue metrics.
-- 🔸 **100% Localization**: Full support for 6 languages with system language auto-detection.
+- 🔸 **Issue #1 Fixes (PS4 Slim 9.00 / GoldHEN)**: Fixed `sceKernelGetSystemSwVersion` struct size (64-byte `OrbisKernelSwVersion`), dynamic `sysctlbyname` lookup via `dlsym`, and loaded `ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE` before `Localization_Init()` so the system language is detected correctly on first launch.
+- 🔸 **60 FPS Rendering and Controller Input**: Added persistent glyph cache, pre-baked 1920x1080 background buffer, and full 64-sample `scePadRead` draining to eliminate input lag and dropped taps.
+- 🔸 **Reliable HTTP Server and Async Queue**: Implemented full `Content-Length` body reading (up to 64 KB) for split TCP packets, offloaded installs to a dedicated `InstallWorkerThread`, and fixed install slot leaks.
+- 🔸 **Discovery and API Expansion**: Added UDP discovery beacon on port `12814`, `/api/discover`, `/apps/list`, `/api/apps/list`, `/apps/title/{id}`, `/apps/remove`, `/api/saves/list`, and multi-volume storage reporting (`/user`, `/mnt/ext0`, `/mnt/usb0`, `/mnt/usb1`).
+- 🔸 **Refreshed Visuals**: Updated STORM neon icon, `pic0`, `pic1`, and background artwork with non-fatal `libjbc` initialization for broader firmware compatibility.
 
 </details>
 
 <details>
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- 📁 **Прикреплённые файлы**: Исполняемые файлы, инсталляторы и архивы доступны в секции **Assets** ниже.
-- 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода и проверены перед публикацией.
-- 💻 **Установка**: Скачайте соответствующий архив/инсталлятор из списка Assets и следуйте стандартным инструкциям.
+- 📁 **Прикрепленные файлы**: `STORM_PS4_PKG_INSTALLER_2.0.0.pkg` доступен в секции **Assets** ниже.
+- 🛡️ **Контроль целостности**: `SHA-256`: `b1eed1f5ea2233428a658947b5a20fc6e51d375f3f339673262bd3383923f3c6` (7 667 712 байт).
+- 💻 **Установка**: Скопируйте PKG на USB-накопитель (`exFAT` / `FAT32`) и установите через `Debug Settings` -> `Game` -> `Package Installer`.
 
 </details>

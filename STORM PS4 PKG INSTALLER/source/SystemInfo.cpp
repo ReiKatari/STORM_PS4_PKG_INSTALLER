@@ -4,18 +4,114 @@
 #include <sys/param.h>
 #include <sys/statvfs.h>
 #include <dlfcn.h>
+#include <dirent.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
+// Exact 64-byte OrbisKernelSwVersion struct (FreeBSD/Orbis OS ABI)
+// Fixes critical stack buffer overflow caused by passing uint32_t* previously.
+struct OrbisKernelSwVersion {
+    uint64_t size;
+    char version_string[0x1c];
+    uint32_t version;
+    uint32_t pad;
+};
+
 typedef int (*statvfs_t)(const char*, struct statvfs*);
-static statvfs_t s_pfnStatvfs = NULL;
-
 typedef int (*sceKernelIsNeoMode_t)();
-typedef int (*sceKernelGetSystemSwVersion_t)(uint32_t*);
+typedef int (*sceKernelGetSystemSwVersion_t)(OrbisKernelSwVersion*);
+typedef int (*sysctlbyname_t)(const char*, void*, size_t*, const void*, size_t);
 
+static statvfs_t s_pfnStatvfs = NULL;
 static SystemModelInfo s_modelInfo;
 static bool s_modelInfoInited = false;
+
+// Parse " 09.000.000" -> "9.00", " 11.000.000" -> "11.00", " 14.050.000" -> "14.05"
+static bool ParseVersionString(const char* raw, char* out, size_t outLen) {
+    if (!raw || !out || outLen < 6) return false;
+    while (*raw == ' ' || *raw == '\t') raw++;
+    if (!*raw) return false;
+
+    int major = -1;
+    int minor = -1;
+    int patch = -1;
+    int parsed = sscanf(raw, "%d.%d.%d", &major, &minor, &patch);
+    if (parsed >= 2 && major >= 1 && major <= 99 && minor >= 0 && minor <= 999) {
+        // Orbis version_string uses 3-digit minor like "09.000.000" -> minor = 0, or "14.050.000" -> minor = 50 -> "05"
+        int displayMinor = (minor >= 100) ? (minor / 10) : (minor >= 10 ? (minor / 10) : minor);
+        // Handle e.g. "09.000" -> 0, "09.030" -> 3, "11.020" -> 2, "14.050" -> 5, "11.520" -> 52, "06.720" -> 72
+        if (strchr(raw, '.') != NULL) {
+            const char* dot = strchr(raw, '.');
+            if (dot && dot[1] >= '0' && dot[1] <= '9' && dot[2] >= '0' && dot[2] <= '9') {
+                displayMinor = (dot[1] - '0') * 10 + (dot[2] - '0');
+            }
+        }
+        snprintf(out, outLen, "%d.%02d", major, displayMinor);
+        return true;
+    }
+    return false;
+}
+
+static bool FormatBcdVersion(uint32_t ver, char* out, size_t outLen) {
+    if (ver == 0 || !out || outLen < 6) return false;
+    // Example: 0x09000000 -> 9.00, 0x11000000 -> 11.00, 0x14050000 -> 14.05
+    unsigned int b3 = (ver >> 24) & 0xFF;
+    unsigned int b2 = (ver >> 16) & 0xFF;
+    // Verify BCD digits
+    if (((b3 >> 4) <= 9) && ((b3 & 0xF) <= 9) && ((b2 >> 4) <= 9) && ((b2 & 0xF) <= 9)) {
+        unsigned int maj = ((b3 >> 4) * 10) + (b3 & 0xF);
+        unsigned int min = ((b2 >> 4) * 10) + (b2 & 0xF);
+        if (maj >= 1 && maj <= 30 && min <= 99) {
+            snprintf(out, outLen, "%u.%02u", maj, min);
+            return true;
+        }
+    }
+    // Hex fallback if non-BCD binary encoding (e.g. 0x0E050000 -> 14.05)
+    if (b3 >= 1 && b3 <= 30 && b2 <= 99) {
+        snprintf(out, outLen, "%u.%02u", b3, b2);
+        return true;
+    }
+    return false;
+}
+
+static void DetectHenInfo(SystemModelInfo* info) {
+    info->isGoldHen = false;
+    strncpy(info->henName, "HEN", sizeof(info->henName) - 1);
+    strncpy(info->henVersion, "Active", sizeof(info->henVersion) - 1);
+
+    DIR* d = opendir("/data/GoldHEN");
+    if (d) {
+        closedir(d);
+        info->isGoldHen = true;
+        strncpy(info->henName, "GoldHEN", sizeof(info->henName) - 1);
+        FILE* f = fopen("/data/GoldHEN/config.ini", "r");
+        if (f) {
+            char line[128];
+            while (fgets(line, sizeof(line), f)) {
+                if (strncmp(line, "version", 7) == 0 || strncmp(line, "Version", 7) == 0) {
+                    char* eq = strchr(line, '=');
+                    if (eq) {
+                        eq++;
+                        while (*eq == ' ' || *eq == '\t' || *eq == 'v' || *eq == 'V') eq++;
+                        size_t l = strlen(eq);
+                        while (l > 0 && (eq[l - 1] == '\r' || eq[l - 1] == '\n' || eq[l - 1] == ' ')) {
+                            eq[--l] = '\0';
+                        }
+                        if (l > 0) {
+                            strncpy(info->henVersion, eq, sizeof(info->henVersion) - 1);
+                        }
+                    }
+                    break;
+                }
+            }
+            fclose(f);
+        }
+        if (strcmp(info->henVersion, "Active") == 0) {
+            strncpy(info->henVersion, "2.4+", sizeof(info->henVersion) - 1);
+        }
+    }
+}
 
 void SystemInfo_Init() {
     if (s_modelInfoInited) return;
@@ -33,24 +129,51 @@ void SystemInfo_Init() {
         strncpy(s_modelInfo.modelName, "PS4", sizeof(s_modelInfo.modelName) - 1);
     }
 
-    // 2. Detect Firmware Version
-    uint32_t swVer = 0;
-    sceKernelGetSystemSwVersion_t fnSwVer = (sceKernelGetSystemSwVersion_t)dlsym(RTLD_DEFAULT, "sceKernelGetSystemSwVersion");
-    if (fnSwVer && fnSwVer(&swVer) == 0 && swVer > 0) {
-        int major = (swVer >> 24) & 0xFF;
-        int minor = (swVer >> 16) & 0xFF;
-        snprintf(s_modelInfo.firmwareStr, sizeof(s_modelInfo.firmwareStr), "%d.%02d", major, minor);
-    } else {
-        strncpy(s_modelInfo.firmwareStr, "11.00", sizeof(s_modelInfo.firmwareStr) - 1);
+    // 2. Detect Firmware Version safely (ALL firmwares 3.55 - 14.05+)
+    bool fwOk = false;
+    OrbisKernelSwVersion sw;
+    memset(&sw, 0, sizeof(sw));
+    sw.size = sizeof(OrbisKernelSwVersion);
+
+    sceKernelGetSystemSwVersion_t fnSwVer =
+        (sceKernelGetSystemSwVersion_t)dlsym(RTLD_DEFAULT, "sceKernelGetSystemSwVersion");
+    if (fnSwVer) {
+        int ret = fnSwVer(&sw);
+        Log("SystemInfo: sceKernelGetSystemSwVersion ret=0x%08X str='%s' ver=0x%08X",
+            ret, sw.version_string, sw.version);
+        if (ret == 0) {
+            s_modelInfo.firmwareRaw = sw.version;
+            if (ParseVersionString(sw.version_string, s_modelInfo.firmwareStr, sizeof(s_modelInfo.firmwareStr))) {
+                fwOk = true;
+            } else if (FormatBcdVersion(sw.version, s_modelInfo.firmwareStr, sizeof(s_modelInfo.firmwareStr))) {
+                fwOk = true;
+            }
+        }
     }
 
-    // 3. Environment & HEN status
-    s_modelInfo.isGoldHen = true;
-    strncpy(s_modelInfo.henName, "GoldHEN", sizeof(s_modelInfo.henName) - 1);
-    strncpy(s_modelInfo.henVersion, "v2.4", sizeof(s_modelInfo.henVersion) - 1);
+    // Fallback: sysctl kern.sdk_version (resolved dynamically via dlsym)
+    if (!fwOk) {
+        sysctlbyname_t fnSysctlByName = (sysctlbyname_t)dlsym(RTLD_DEFAULT, "sysctlbyname");
+        if (fnSysctlByName) {
+            uint32_t sdkVer = 0;
+            size_t len = sizeof(sdkVer);
+            if (fnSysctlByName("kern.sdk_version", &sdkVer, &len, NULL, 0) == 0 && sdkVer > 0) {
+                s_modelInfo.firmwareRaw = sdkVer;
+                fwOk = FormatBcdVersion(sdkVer, s_modelInfo.firmwareStr, sizeof(s_modelInfo.firmwareStr));
+                Log("SystemInfo: sysctl kern.sdk_version=0x%08X -> %s", sdkVer, s_modelInfo.firmwareStr);
+            }
+        }
+    }
+
+    if (!fwOk) {
+        strncpy(s_modelInfo.firmwareStr, "Unknown", sizeof(s_modelInfo.firmwareStr) - 1);
+    }
+
+    // 3. Dynamic GoldHEN / HEN detection
+    DetectHenInfo(&s_modelInfo);
 
     s_modelInfoInited = true;
-    Log("SystemInfo: Model=%s, FW=%s, HEN=%s %s", 
+    Log("SystemInfo: Model=%s, FW=%s, HEN=%s %s",
         s_modelInfo.modelName, s_modelInfo.firmwareStr, s_modelInfo.henName, s_modelInfo.henVersion);
 }
 
@@ -64,47 +187,65 @@ bool SystemInfo_GetStorage(const char* path, StorageInfo* outInfo) {
     memset(outInfo, 0, sizeof(StorageInfo));
 
     if (!path || strlen(path) == 0) path = "/user";
+    strncpy(outInfo->path, path, sizeof(outInfo->path) - 1);
+    if (strcmp(path, "/user") == 0) strncpy(outInfo->id, "user", sizeof(outInfo->id) - 1);
+    else if (strstr(path, "ext0")) strncpy(outInfo->id, "ext0", sizeof(outInfo->id) - 1);
+    else if (strstr(path, "usb0")) strncpy(outInfo->id, "usb0", sizeof(outInfo->id) - 1);
+    else if (strstr(path, "usb1")) strncpy(outInfo->id, "usb1", sizeof(outInfo->id) - 1);
+    else strncpy(outInfo->id, "vol", sizeof(outInfo->id) - 1);
 
     if (!s_modelInfoInited) SystemInfo_Init();
 
-    bool querySuccess = false;
-
-    // First attempt: statvfs
     if (s_pfnStatvfs) {
         struct statvfs vfs;
+        memset(&vfs, 0, sizeof(vfs));
         if (s_pfnStatvfs(path, &vfs) == 0 && vfs.f_blocks > 0) {
             uint64_t blockSize = vfs.f_frsize ? (uint64_t)vfs.f_frsize : (uint64_t)vfs.f_bsize;
-            outInfo->totalBytes = (uint64_t)vfs.f_blocks * blockSize;
-            outInfo->freeBytes = (uint64_t)vfs.f_bavail * blockSize;
-            outInfo->usedBytes = outInfo->totalBytes > outInfo->freeBytes ? (outInfo->totalBytes - outInfo->freeBytes) : 0;
-            querySuccess = true;
+            if (blockSize > 0) {
+                outInfo->available = true;
+                outInfo->totalBytes = (uint64_t)vfs.f_blocks * blockSize;
+                outInfo->freeBytes = (uint64_t)vfs.f_bavail * blockSize;
+                outInfo->usedBytes = outInfo->totalBytes > outInfo->freeBytes
+                    ? (outInfo->totalBytes - outInfo->freeBytes) : 0;
+            }
         }
     }
 
-
-    // Fallback defaults if sandbox prohibits filesystem probing
-    if (!querySuccess || outInfo->totalBytes == 0) {
-        outInfo->totalBytes = 861ULL * 1024 * 1024 * 1024; // 1 TB standard drive
-        outInfo->freeBytes = 245ULL * 1024 * 1024 * 1024;
-        outInfo->usedBytes = outInfo->totalBytes - outInfo->freeBytes;
+    if (!outInfo->available || outInfo->totalBytes == 0) {
+        return false;
     }
 
     outInfo->totalGB = (float)outInfo->totalBytes / (1024.0f * 1024.0f * 1024.0f);
     outInfo->freeGB = (float)outInfo->freeBytes / (1024.0f * 1024.0f * 1024.0f);
     outInfo->usedGB = (float)outInfo->usedBytes / (1024.0f * 1024.0f * 1024.0f);
-
-    if (outInfo->totalBytes > 0) {
-        outInfo->percentUsed = (int)((outInfo->usedBytes * 100ULL) / outInfo->totalBytes);
-    }
+    outInfo->percentUsed = (int)((outInfo->usedBytes * 100ULL) / outInfo->totalBytes);
     outInfo->isLowSpace = (outInfo->freeBytes < 15ULL * 1024 * 1024 * 1024);
-
     return true;
+}
+
+int SystemInfo_GetAllVolumes(StorageInfo* outVolumes, int maxVolumes) {
+    if (!outVolumes || maxVolumes <= 0) return 0;
+    const char* mounts[MAX_STORAGE_VOLUMES] = { "/user", "/mnt/ext0", "/mnt/usb0", "/mnt/usb1" };
+    int count = 0;
+    for (int i = 0; i < MAX_STORAGE_VOLUMES && count < maxVolumes; i++) {
+        StorageInfo tmp;
+        if (SystemInfo_GetStorage(mounts[i], &tmp)) {
+            outVolumes[count++] = tmp;
+        }
+    }
+    return count;
 }
 
 bool SystemInfo_CheckHasEnoughSpace(uint64_t requiredBytes, uint64_t safetyMargin) {
     StorageInfo info;
+    // Check external HDD (/mnt/ext0) if present and larger, or internal /user
     if (!SystemInfo_GetStorage("/user", &info)) return true;
-
     if (info.freeBytes <= safetyMargin) return false;
-    return (info.freeBytes - safetyMargin) >= requiredBytes;
+    if ((info.freeBytes - safetyMargin) >= requiredBytes) return true;
+
+    StorageInfo ext;
+    if (SystemInfo_GetStorage("/mnt/ext0", &ext) && ext.freeBytes > safetyMargin) {
+        if ((ext.freeBytes - safetyMargin) >= requiredBytes) return true;
+    }
+    return false;
 }

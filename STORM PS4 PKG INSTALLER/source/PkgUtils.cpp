@@ -54,51 +54,45 @@ struct SfoEntry {
 
 bool PkgUtils::GetTitleAndIcon(const char* url, char* outTitle, int titleLen, char* outIconPath, int iconPathLen, char* outTitleId, int titleIdLen, char* outCategory, int categoryLen, char* outContentId, int contentIdLen, int taskId) {
     Log("PkgUtils: Parsing %s", url);
-    
-    // Read Header
+
     uint8_t headerBuf[0x200];
     if (!HttpHelper_DownloadRange(url, 0, sizeof(headerBuf), headerBuf)) {
         Log("PkgUtils: Failed to read header");
         return false;
     }
-    
+
     PkgHeader* hdr = (PkgHeader*)headerBuf;
     if (BE32(hdr->magic) != 0x7F434E54) {
         Log("PkgUtils: Invalid magic");
         return false;
     }
-    
-    // Extract Content ID from Header
+
     if (outContentId && contentIdLen > 0) {
-        char* cidPtr = (char*)headerBuf + 0x40; // Offset 0x40
+        char* cidPtr = (char*)headerBuf + 0x40;
         int avail = 36;
         if (avail > contentIdLen - 1) avail = contentIdLen - 1;
         strncpy(outContentId, cidPtr, avail);
         outContentId[avail] = 0;
-        Log("PkgUtils: ContentID from Header: %s", outContentId);
     }
-    
+
     uint32_t entryCount = BE32(hdr->entry_count);
     uint32_t tableOffset = BE32(hdr->entry_table_offset);
-    
-    if (entryCount > 2000) entryCount = 2000;
-    
-    // Read Entry Table
+    if (entryCount == 0 || entryCount > 2000) return false;
+
     size_t tableSize = entryCount * sizeof(PkgEntry);
     uint8_t* tableBuf = (uint8_t*)malloc(tableSize);
     if (!tableBuf) return false;
-    
+
     if (!HttpHelper_DownloadRange(url, tableOffset, tableSize, tableBuf)) {
         Log("PkgUtils: Failed to read table");
         free(tableBuf);
         return false;
     }
-    
+
     PkgEntry* entries = (PkgEntry*)tableBuf;
-    
     uint32_t sfoOffset = 0, sfoSize = 0;
     uint32_t iconOffset = 0, iconSize = 0;
-    
+
     for (uint32_t i = 0; i < entryCount; i++) {
         uint32_t id = BE32(entries[i].id);
         if (id == 0x1000) {
@@ -109,33 +103,25 @@ bool PkgUtils::GetTitleAndIcon(const char* url, char* outTitle, int titleLen, ch
             iconSize = BE32(entries[i].size);
         }
     }
-    
     free(tableBuf);
-    
+
     bool success = false;
-    
-    // Parse SFO
-    if (sfoOffset > 0 && sfoSize > 0 && outTitle) {
+    if (sfoOffset > 0 && sfoSize > 0 && sfoSize < 256 * 1024 && outTitle) {
         uint8_t* sfoData = (uint8_t*)malloc(sfoSize);
         if (sfoData) {
             if (HttpHelper_DownloadRange(url, sfoOffset, sfoSize, sfoData)) {
                 if (ParseSfo(sfoData, sfoSize, outTitle, titleLen, outTitleId, titleIdLen, outCategory, categoryLen)) {
                     success = true;
-                    Log("PkgUtils: Title found: %s", outTitle);
                 }
             }
             free(sfoData);
         }
     }
-    
-    // Download Icon
-    if (iconOffset > 0 && iconSize > 0 && iconSize < 5*1024*1024 && outIconPath) {
-        // Use a writable directory! /data/app/ is likely sandboxed/read-only.
+
+    if (iconOffset > 0 && iconSize > 0 && iconSize < 5 * 1024 * 1024 && outIconPath) {
         const char* tempDir = "/user/app/sppi_temp";
         mkdir(tempDir, 0777);
-        
         snprintf(outIconPath, iconPathLen, "%s/icon_%d.png", tempDir, taskId);
-        
         uint8_t* iconData = (uint8_t*)malloc(iconSize);
         if (iconData) {
             if (HttpHelper_DownloadRange(url, iconOffset, iconSize, iconData)) {
@@ -143,61 +129,76 @@ bool PkgUtils::GetTitleAndIcon(const char* url, char* outTitle, int titleLen, ch
                 if (fd >= 0) {
                     write(fd, iconData, iconSize);
                     close(fd);
-                    Log("PkgUtils: Icon saved to %s", outIconPath);
                 } else {
-                    Log("PkgUtils: Failed to open icon file %s", outIconPath);
                     outIconPath[0] = 0;
                 }
             } else {
-                Log("PkgUtils: Failed to download icon data");
                 outIconPath[0] = 0;
             }
             free(iconData);
         }
     }
-    
+
     return success;
 }
 
+static void CopySfoStr(char* dst, int dstLen, const uint8_t* data, size_t dataSize, size_t valOffset, uint32_t paramLen) {
+    if (!dst || dstLen <= 0 || valOffset >= dataSize) return;
+    size_t maxAvail = dataSize - valOffset;
+    size_t copyLen = paramLen;
+    if (copyLen > maxAvail) copyLen = maxAvail;
+    if ((int)copyLen > dstLen - 1) copyLen = (size_t)(dstLen - 1);
+    memcpy(dst, data + valOffset, copyLen);
+    dst[copyLen] = '\0';
+}
+
 bool PkgUtils::ParseSfo(const uint8_t* data, size_t size, char* outTitle, int titleLen, char* outTitleId, int titleIdLen, char* outCategory, int categoryLen) {
-    if (size < sizeof(SfoHeader)) return false;
-    
-    SfoHeader* hdr = (SfoHeader*)data;
+    return ParseSfoFull(data, size, outTitle, titleLen, outTitleId, titleIdLen, outCategory, categoryLen, NULL, 0, NULL, 0);
+}
+
+bool PkgUtils::ParseSfoFull(const uint8_t* data, size_t size, char* outTitle, int titleLen, char* outTitleId, int titleIdLen, char* outCategory, int categoryLen, char* outVersion, int versionLen, char* outContentId, int contentIdLen) {
+    if (!data || size < sizeof(SfoHeader)) return false;
+
+    const SfoHeader* hdr = (const SfoHeader*)data;
     if (hdr->magic != 0x46535000) return false;
-    
+
     uint32_t keyTableStart = hdr->key_table_start;
     uint32_t dataTableStart = hdr->data_table_start;
     uint32_t entriesCount = hdr->entries_count;
-    
-    if (entriesCount > 100) entriesCount = 100;
-    
-    SfoEntry* entries = (SfoEntry*)(data + sizeof(SfoHeader));
-    
+    if (entriesCount > 200) entriesCount = 200;
+    if (sizeof(SfoHeader) + (size_t)entriesCount * sizeof(SfoEntry) > size) return false;
+    if (keyTableStart >= size || dataTableStart >= size) return false;
+
+    const SfoEntry* entries = (const SfoEntry*)(data + sizeof(SfoHeader));
+    char fallbackVer[16] = {0};
+
     for (uint32_t i = 0; i < entriesCount; i++) {
-        if (keyTableStart + entries[i].key_offset >= size) continue;
-        
-        const char* key = (const char*)(data + keyTableStart + entries[i].key_offset);
-        const char* val = (const char*)(data + dataTableStart + entries[i].data_offset);
-        
-        if (strcmp(key, "TITLE") == 0 && outTitle) {
-            int len = entries[i].param_len;
-            if (len > titleLen - 1) len = titleLen - 1;
-            strncpy(outTitle, val, len);
-            outTitle[len] = 0;
-        }
-        else if (strcmp(key, "TITLE_ID") == 0 && outTitleId) {
-            int len = entries[i].param_len;
-            if (len > titleIdLen - 1) len = titleIdLen - 1;
-            strncpy(outTitleId, val, len);
-            outTitleId[len] = 0;
-        }
-        else if (strcmp(key, "CATEGORY") == 0 && outCategory) {
-            int len = entries[i].param_len;
-            if (len > categoryLen - 1) len = categoryLen - 1;
-            strncpy(outCategory, val, len);
-            outCategory[len] = 0;
+        size_t keyOff = (size_t)keyTableStart + entries[i].key_offset;
+        size_t valOff = (size_t)dataTableStart + entries[i].data_offset;
+        if (keyOff >= size || valOff >= size) continue;
+
+        const char* key = (const char*)(data + keyOff);
+        size_t keyMax = size - keyOff;
+        if (memchr(key, '\0', keyMax) == NULL) continue;
+
+        if (strcmp(key, "TITLE") == 0) {
+            CopySfoStr(outTitle, titleLen, data, size, valOff, entries[i].param_len);
+        } else if (strcmp(key, "TITLE_ID") == 0) {
+            CopySfoStr(outTitleId, titleIdLen, data, size, valOff, entries[i].param_len);
+        } else if (strcmp(key, "CATEGORY") == 0) {
+            CopySfoStr(outCategory, categoryLen, data, size, valOff, entries[i].param_len);
+        } else if (strcmp(key, "APP_VER") == 0) {
+            CopySfoStr(outVersion, versionLen, data, size, valOff, entries[i].param_len);
+        } else if (strcmp(key, "VERSION") == 0) {
+            CopySfoStr(fallbackVer, sizeof(fallbackVer), data, size, valOff, entries[i].param_len);
+        } else if (strcmp(key, "CONTENT_ID") == 0) {
+            CopySfoStr(outContentId, contentIdLen, data, size, valOff, entries[i].param_len);
         }
     }
-    
+
+    if (outVersion && versionLen > 0 && outVersion[0] == '\0' && fallbackVer[0] != '\0') {
+        strncpy(outVersion, fallbackVer, (size_t)(versionLen - 1));
+        outVersion[versionLen - 1] = '\0';
+    }
     return true;
 }

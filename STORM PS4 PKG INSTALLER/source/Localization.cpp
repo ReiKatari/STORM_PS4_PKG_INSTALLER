@@ -1,5 +1,6 @@
 #include "../include/Localization.h"
 #include "../include/Common.h"
+#include <orbis/libkernel.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -7,11 +8,10 @@
 
 static AppLanguage s_currentLanguage = AppLanguage::English;
 
-// Таблица строк для 6 поддерживаемых языков
 static const char* s_translations[6][STR_COUNT] = {
-    // 0: Русский (Russian)
+    // 0: Russian
     {
-        "STORM PS4 PKG INSTALLER v1.60",
+        "STORM PS4 PKG INSTALLER 2.0.0",
         "В СЕТИ",
         "ОФФЛАЙН",
         "ЗАВЕРШЕНО",
@@ -20,9 +20,9 @@ static const char* s_translations[6][STR_COUNT] = {
         "В ОЧЕРЕДИ",
         "ПОДГОТОВКА",
         "ОШИБКА",
-        "№",
+        "ID",
         "ТИП",
-        "ЗНАЧОК",
+        "ИКОНКА",
         "НАЗВАНИЕ",
         "TITLE ID",
         "РАЗМЕР",
@@ -35,10 +35,10 @@ static const char* s_translations[6][STR_COUNT] = {
         "Управление задачей",
         "Удалить / отменить задачу",
         "Назад (Круг)",
-        "Нажмите X для выбора",
+        "X - выбор",
         "Нажмите любую кнопку для закрытия",
         "△ Сменить язык",
-        "Значок отсутствует",
+        "Иконка отсутствует",
         "Задача остановлена",
         "Задача удалена из списка",
         "Нет фона",
@@ -49,11 +49,13 @@ static const char* s_translations[6][STR_COUNT] = {
         "свободно из",
         "Недостаточно свободного места на диске!",
         "Мало места",
-        "Модель"
+        "Модель",
+        "UDP поиск: 12814",
+        "D-Pad - навигация  |  X - меню  |  □ - обложка  |  △ - язык  |  L1/R1 - страница"
     },
     // 1: English
     {
-        "STORM PS4 PKG INSTALLER v1.60",
+        "STORM PS4 PKG INSTALLER 2.0.0",
         "ONLINE",
         "OFFLINE",
         "COMPLETED",
@@ -77,7 +79,7 @@ static const char* s_translations[6][STR_COUNT] = {
         "Manage task",
         "Delete / cancel task",
         "Back (Circle)",
-        "Press X to select",
+        "X - select",
         "Press any button to close",
         "△ Change language",
         "No icon available",
@@ -91,17 +93,19 @@ static const char* s_translations[6][STR_COUNT] = {
         "free of",
         "Not enough free disk space!",
         "Low space",
-        "Model"
+        "Model",
+        "UDP beacon: 12814",
+        "D-Pad - navigate  |  X - menu  |  □ - cover  |  △ - language  |  L1/R1 - page"
     },
-    // 2: Deutsch (German)
+    // 2: Deutsch
     {
-        "STORM PS4 PKG INSTALLER v1.60",
+        "STORM PS4 PKG INSTALLER 2.0.0",
         "ONLINE",
         "OFFLINE",
         "ABGESCHLOSSEN",
         "HERUNTERLADEN",
         "INSTALLATION",
-        "IN WARTESCHLANGE",
+        "WARTESCHLANGE",
         "VORBEREITUNG",
         "FEHLER",
         "ID",
@@ -119,7 +123,7 @@ static const char* s_translations[6][STR_COUNT] = {
         "Aufgabe verwalten",
         "Aufgabe löschen / abbrechen",
         "Zurück (Kreis)",
-        "X zum Auswählen drücken",
+        "X - auswählen",
         "Beliebige Taste zum Schließen",
         "△ Sprache ändern",
         "Kein Symbol verfügbar",
@@ -133,11 +137,13 @@ static const char* s_translations[6][STR_COUNT] = {
         "frei von",
         "Nicht genügend freier Speicherplatz!",
         "Wenig Speicher",
-        "Modell"
+        "Modell",
+        "UDP Suche: 12814",
+        "D-Pad - Navigation  |  X - Menü  |  □ - Cover  |  △ - Sprache  |  L1/R1 - Seite"
     },
-    // 3: Français (French)
+    // 3: Français
     {
-        "STORM PS4 PKG INSTALLER v1.60",
+        "STORM PS4 PKG INSTALLER 2.0.0",
         "EN LIGNE",
         "HORS LIGNE",
         "TERMINÉ",
@@ -161,7 +167,7 @@ static const char* s_translations[6][STR_COUNT] = {
         "Gérer la tâche",
         "Supprimer / annuler la tâche",
         "Retour (Cercle)",
-        "Appuyez sur X pour choisir",
+        "X - choisir",
         "Appuyez sur une touche pour fermer",
         "△ Changer de langue",
         "Aucune icône disponible",
@@ -175,11 +181,13 @@ static const char* s_translations[6][STR_COUNT] = {
         "libre sur",
         "Espace disque libre insuffisant !",
         "Espace faible",
-        "Modèle"
+        "Modèle",
+        "UDP balise: 12814",
+        "D-Pad - naviguer  |  X - menu  |  □ - jaquette  |  △ - langue  |  L1/R1 - page"
     },
-    // 4: 简体中文 (Chinese)
+    // 4: 简体中文
     {
-        "STORM PS4 PKG INSTALLER v1.60",
+        "STORM PS4 PKG INSTALLER 2.0.0",
         "在线",
         "离线",
         "已完成",
@@ -203,7 +211,7 @@ static const char* s_translations[6][STR_COUNT] = {
         "管理任务",
         "删除 / 取消任务",
         "返回 (圆形键)",
-        "按 X 键确认",
+        "X - 确认",
         "按任意键关闭",
         "△ 切换语言",
         "无可用图标",
@@ -212,16 +220,18 @@ static const char* s_translations[6][STR_COUNT] = {
         "无背景",
         "系统就绪",
         "等待安装包...",
-        "中文",
+        "简体中文",
         "存储空间",
         "可用 / 共",
         "主机磁盘剩余空间不足！",
         "空间不足",
-        "型号"
+        "型号",
+        "UDP 发现: 12814",
+        "方向键 - 移动  |  X - 菜单  |  □ - 封面  |  △ - 语言  |  L1/R1 - 翻页"
     },
-    // 5: 日本語 (Japanese)
+    // 5: 日本語
     {
-        "STORM PS4 PKG INSTALLER v1.60",
+        "STORM PS4 PKG INSTALLER 2.0.0",
         "オンライン",
         "オフライン",
         "完了",
@@ -245,7 +255,7 @@ static const char* s_translations[6][STR_COUNT] = {
         "タスク管理",
         "タスク削除 / 中止",
         "戻る (丸ボタン)",
-        "Xボタンで選択",
+        "X - 選択",
         "ボタンを押して閉じる",
         "△ 言語変更",
         "アイコンなし",
@@ -259,33 +269,44 @@ static const char* s_translations[6][STR_COUNT] = {
         "空き / 合計",
         "本体ストレージの空き容量が不足しています！",
         "容量低下",
-        "モデル"
+        "モデル",
+        "UDP 検出: 12814",
+        "十字キー - 移動  |  X - メニュー  |  □ - カバー  |  △ - 言語  |  L1/R1 - ページ"
     }
 };
 
 static AppLanguage DetectOrbisSystemLanguage() {
-    // Опрос Orbis OS через системную службу sceSystemService
     typedef int (*PfnSceSystemServiceParamGetInt)(int, int*);
-    PfnSceSystemServiceParamGetInt pfn = (PfnSceSystemServiceParamGetInt)dlsym(RTLD_DEFAULT, "sceSystemServiceParamGetInt");
+    PfnSceSystemServiceParamGetInt pfn =
+        (PfnSceSystemServiceParamGetInt)dlsym(RTLD_DEFAULT, "sceSystemServiceParamGetInt");
     if (!pfn) {
         pfn = (PfnSceSystemServiceParamGetInt)dlsym(RTLD_DEFAULT, "sceSystemServiceGetParamInt");
+    }
+    if (!pfn) {
+        // Explicit fallback: load SystemService SPRX dynamically (fixes FW 9.00 / GoldHEN where RTLD_DEFAULT misses symbol)
+        int mod = sceKernelLoadStartModule("/system/common/lib/libSceSystemService.sprx", 0, NULL, 0, NULL, NULL);
+        if (mod >= 0) {
+            void* sym = NULL;
+            if (sceKernelDlsym(mod, "sceSystemServiceParamGetInt", &sym) == 0 && sym) {
+                pfn = (PfnSceSystemServiceParamGetInt)sym;
+            }
+            Log("Localization: loaded libSceSystemService.sprx mod=%d sym=%p", mod, sym);
+        }
     }
 
     int langCode = -1;
     if (pfn) {
         int res = pfn(1, &langCode); // 1 = ORBIS_SYSTEM_SERVICE_PARAM_ID_LANG
-        Log("Localization: sceSystemServiceParamGetInt(1) returned 0x%08X, langCode = %d", res, langCode);
+        Log("Localization: sceSystemServiceParamGetInt(1) ret=0x%08X langCode=%d", res, langCode);
+        if (res != 0) langCode = -1;
     } else {
-        Log("Localization: sceSystemServiceParamGetInt symbol not found via dlsym");
+        Log("Localization: sceSystemServiceParamGetInt not available");
     }
 
-    // Сопоставление кодов языков Orbis OS:
-    // 0: Japanese
-    // 1: English (US), 18: English (UK)
-    // 2: French, 22: French (Canada)
-    // 4: German
-    // 8: Russian
-    // 10: Chinese (Traditional), 11: Chinese (Simplified)
+    // Orbis OS language IDs:
+    // 0: Japanese, 1: English (US), 2: French, 3: Spanish, 4: German, 5: Italian,
+    // 6: Dutch, 7: Portuguese (PT), 8: Russian, 9: Korean, 10: Chinese (Trad),
+    // 11: Chinese (Simp), 17: Portuguese (BR), 18: English (UK), 22: French (CA)
     switch (langCode) {
         case 8:
             return AppLanguage::Russian;
@@ -307,24 +328,23 @@ static AppLanguage DetectOrbisSystemLanguage() {
 }
 
 void Localization_Init() {
-    // 1. Проверяем сохранённые пользовательские настройки языка
+    // 1. Check saved user override first
     int saved = -1;
     FILE* f = fopen("/data/sppi_lang.ini", "r");
     if (f) {
-        if (fscanf(f, "%d", &saved) == 1) {
-            if (saved >= 0 && saved < 6) {
-                s_currentLanguage = (AppLanguage)saved;
-                fclose(f);
-                Log("Localization: Restored saved language: %d", saved);
-                return;
-            }
+        if (fscanf(f, "%d", &saved) == 1 && saved >= 0 && saved < 6) {
+            s_currentLanguage = (AppLanguage)saved;
+            fclose(f);
+            Log("Localization: Restored saved language: %d", saved);
+            return;
         }
         fclose(f);
     }
 
-    // 2. Если сохранённого языка нет — определяем язык операционной системы PS4
+    // 2. Auto-detect Orbis OS language (called AFTER ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE is loaded!)
     s_currentLanguage = DetectOrbisSystemLanguage();
-    Log("Localization: Auto-detected system language: %d", (int)s_currentLanguage);
+    Log("Localization: Auto-detected system language: %d (%s)",
+        (int)s_currentLanguage, Localization_GetLanguageCode());
 }
 
 AppLanguage Localization_GetLanguage() {
@@ -351,7 +371,7 @@ AppLanguage Localization_CycleLanguage() {
 
 const char* Loc(StringId id) {
     int langIdx = (int)s_currentLanguage;
-    if (langIdx < 0 || langIdx >= 6) langIdx = 1; // Fallback to English
+    if (langIdx < 0 || langIdx >= 6) langIdx = 1;
     if (id < 0 || id >= STR_COUNT) return "";
     return s_translations[langIdx][id];
 }

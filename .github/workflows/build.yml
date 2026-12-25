@@ -1,4 +1,4 @@
-name: Build PS4 PKG & Release
+name: Build PS4 PKG and Release
 
 on:
   push:
@@ -31,7 +31,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld llvm libicu-dev make curl tar
-          # Install OpenSSL 1.1 compatibility package required by PkgTool.Core
           curl -sSL -o /tmp/libssl1.1.deb http://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb
           sudo dpkg -i /tmp/libssl1.1.deb || true
           rm -f /tmp/libssl1.1.deb
@@ -39,71 +38,43 @@ jobs:
       - name: Install OpenOrbis PS4 Toolchain
         run: |
           mkdir -p "$HOME/OpenOrbis"
-          echo "Downloading OpenOrbis Toolchain v0.5.4..."
           curl -sSL -o /tmp/toolchain.tar.gz https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
-          echo "Extracting OpenOrbis Toolchain..."
           tar -xzf /tmp/toolchain.tar.gz --strip-components=2 -C "$HOME/OpenOrbis"
           rm -f /tmp/toolchain.tar.gz
           chmod -R +x "$HOME/OpenOrbis/bin/linux" || true
-          ls -la "$HOME/OpenOrbis"
-          ls -la "$HOME/OpenOrbis/bin/linux"
           echo "OO_PS4_TOOLCHAIN=$HOME/OpenOrbis" >> $GITHUB_ENV
           echo "$HOME/OpenOrbis/bin/linux" >> $GITHUB_PATH
+
+      - name: Read Version from Makefile
+        id: ver
+        run: |
+          VER=$(grep -E '^VERSION\s*:=' "STORM PS4 PKG INSTALLER/Makefile" | head -n1 | sed 's/.*:=\s*//' | tr -d ' \r')
+          echo "version=$VER" >> $GITHUB_OUTPUT
 
       - name: Compile and Build PS4 PKG
         run: |
           cd "STORM PS4 PKG INSTALLER"
-          echo "=== Environment Info ==="
-          echo "OO_PS4_TOOLCHAIN: $OO_PS4_TOOLCHAIN"
-          which clang clang++ ld.lld make dotnet || true
-          echo "=== Toolchain Contents ==="
-          ls -la "$OO_PS4_TOOLCHAIN" || true
-          ls -la "$OO_PS4_TOOLCHAIN/bin" || true
-          ls -la "$OO_PS4_TOOLCHAIN/bin/linux" || true
-          echo "=== Starting Build ==="
           make clean || true
-          make 2>&1 | tee /tmp/build_log.txt || true
-          if [ ! -f "IV0000-SPPI01313_00-STORMPKGINSTALL0.pkg" ]; then
-            echo "::error::PS4 PKG Build Failed!"
-            echo "### ❌ PS4 PKG Build Failed" >> $GITHUB_STEP_SUMMARY
-            echo '```text' >> $GITHUB_STEP_SUMMARY
-            tail -n 200 /tmp/build_log.txt >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-            cat /tmp/build_log.txt
-            exit 1
-          fi
-
-      - name: Prepare Release Artifacts
-        run: |
-          cd "STORM PS4 PKG INSTALLER"
-          if [ -f "IV0000-SPPI01313_00-STORMPKGINSTALL0.pkg" ]; then
-            echo "PKG file created successfully!"
-            ls -lh IV0000-SPPI01313_00-STORMPKGINSTALL0.pkg
-            cp IV0000-SPPI01313_00-STORMPKGINSTALL0.pkg ../STORM_PS4_PKG_INSTALLER_1.60.pkg
-          else
-            echo "Error: PKG file was not generated"
-            exit 1
-          fi
+          make
+          test -f "IV0000-SPPI01313_00-STORMPKGINSTALL0.pkg"
+          cp "IV0000-SPPI01313_00-STORMPKGINSTALL0.pkg" "../STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}.pkg"
+          sha256sum "../STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}.pkg"
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: STORM_PS4_PKG_INSTALLER_1.60
-          path: |
-            STORM_PS4_PKG_INSTALLER_1.60.pkg
-            STORM PS4 PKG INSTALLER/IV0000-SPPI01313_00-STORMPKGINSTALL0.pkg
+          name: STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}
+          path: STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}.pkg
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: "1.60"
-          name: STORM PS4 PKG INSTALLER 1.60
+          tag_name: ${{ steps.ver.outputs.version }}
+          name: STORM PS4 PKG INSTALLER ${{ steps.ver.outputs.version }}
           body_path: RELEASE_NOTES.md
-          files: |
-            STORM_PS4_PKG_INSTALLER_1.60.pkg
-            STORM PS4 PKG INSTALLER/IV0000-SPPI01313_00-STORMPKGINSTALL0.pkg
+          files: STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}.pkg
           draft: false
           prerelease: false
         env:

@@ -3,17 +3,15 @@
 #include <stdint.h>
 #include <stddef.h>
 
-// Поддерживаемые языки в соответствии со стандартами STORM SOFT
 enum class AppLanguage {
-    Russian = 0,    // 🇷🇺 Русский (Russian)
-    English = 1,    // 🇬🇧 English
-    German = 2,     // 🇩🇪 Deutsch (German)
-    French = 3,     // 🇫🇷 Français (French)
-    Chinese = 4,    // 🇨🇳 简体中文 (Chinese)
-    Japanese = 5    // 🇯🇵 日本語 (Japanese)
+    Russian = 0,
+    English = 1,
+    German = 2,
+    French = 3,
+    Chinese = 4,
+    Japanese = 5
 };
 
-// Идентификаторы локализованных строк
 enum StringId {
     STR_APP_TITLE = 0,
     STR_ONLINE,
@@ -54,26 +52,18 @@ enum StringId {
     STR_ERR_NO_SPACE,
     STR_STORAGE_LOW,
     STR_CONSOLE_MODEL,
+    STR_DISCOVERY,
+    STR_CONTROLS_HINT,
     STR_COUNT
 };
 
-// Инициализация локализации (определение языка системы при запуске)
+// Initialize localization (call AFTER ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE is loaded!)
 void Localization_Init();
 
-// Получить текущий язык
 AppLanguage Localization_GetLanguage();
-
-// Установить язык приложения
 void Localization_SetLanguage(AppLanguage lang);
-
-// Циклическое переключение языка (RU -> EN -> DE -> FR -> ZH -> JA -> RU)
 AppLanguage Localization_CycleLanguage();
 
-// Получить перевод строки по ID
 const char* Loc(StringId id);
-
-// Получить локализованное название категории контента
 const char* LocCategory(const char* rawCategory);
-
-// Получить код языка в виде строки ("RU", "EN", "DE", "FR", "ZH", "JA")
 const char* Localization_GetLanguageCode();

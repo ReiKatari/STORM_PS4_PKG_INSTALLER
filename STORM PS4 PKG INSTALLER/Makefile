@@ -1,33 +1,23 @@
 # Package metadata
 TITLE       := STORM PS4 PKG INSTALLER
-VERSION     := 1.60
+VERSION     := 2.0.0
 TITLE_ID    := SPPI01313
 CONTENT_ID  := IV0000-SPPI01313_00-STORMPKGINSTALL0
 
-# Libraries linked into the ELF
 LIBS        := -lc -lkernel -lc++ -lSceSysmodule -lSceNet -lSceNetCtl -lSceVideoOut -lSceUserService -lSceBgft -lSceHttp -lSceSsl -lSceAppInstUtil -lScePosix -lScePad
 
-# You likely won't need to touch anything below this point.
-
-# Root vars
 TOOLCHAIN   := $(OO_PS4_TOOLCHAIN)
 PROJDIR     := storm
 INTDIR      := STORM_PKG/x64/Debug
 
-# Define objects to build - Back to minimal_main (stable, no pthread)
 CPPFILES    := source/minimal_main.cpp source/Localization.cpp source/SystemInfo.cpp source/Graphics.cpp source/Installer.cpp source/HttpHelper.cpp source/WebServer.cpp source/JsonHelper.cpp source/ThreadHelper.cpp source/libjbc.cpp source/PkgUtils.cpp
 OBJS        := $(patsubst source/%.cpp, $(INTDIR)/%.o, $(CPPFILES))
 
-# Define final C/C++ flags
-CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include
+CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -O2 -funwind-tables -c -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include
 CXXFLAGS    := $(CFLAGS) -isystem $(TOOLCHAIN)/include/c++/v1
 LINK_SCRIPT := $(if $(wildcard $(TOOLCHAIN)/link.x),$(TOOLCHAIN)/link.x,link.x)
 LDFLAGS     := -m elf_x86_64 -pie --script $(LINK_SCRIPT) --eh-frame-hdr -L$(TOOLCHAIN)/lib $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 
-# Create intermediate directory
-_unused     := $(shell mkdir -p $(INTDIR) 2>nul)
-
-# Platform detection
 ifeq ($(OS),Windows_NT)
 	CC      := clang
 	CCX     := clang++
@@ -68,11 +58,9 @@ $(INTDIR)/%.o: source/%.cpp | $(INTDIR)
 	$(CCX) $(CXXFLAGS) -o $@ $<
 
 $(INTDIR):
-	@echo Creating directory: $(INTDIR)
 	@$(MKDIR)
 
 clean:
-	@echo Cleaning...
 ifeq ($(OS),Windows_NT)
 	@del /F /Q $(CONTENT_ID).pkg eboot.bin 2>NUL || echo ""
 	@del /F /Q $(INTDIR)\\*.o $(INTDIR)\\*.elf $(INTDIR)\\*.oelf 2>NUL || echo ""

@@ -1,80 +1,35 @@
-# Build outputs & Executables
-bin/
-obj/
-dist/
-build/
-out/
-target/
-x64/
-Debug/
-Release/
-Assembling/
-scratch/
-gar_data/
-*.exe
-*.dll
-*.obj
-*.o
+# Release binaries & build outputs
+Files/
+*.pkg
 *.elf
 *.oelf
-*.prx
-*.sprx
-*.bin
-*.pkg
-*.zip
-*.7z
-*.rar
-*.tar.gz
-*.apk
-*.aab
-*.msi
-*.pfx
-*.cer
-
-# PS4 Package Installer specific
-STORM_PKG/x64/
-rpi_extracted/
+*.o
 eboot.bin
-ull
-*.txt.bak
-*.log*
-
-# Keep branding icons
-!Files/*.ico
-!Files/*.png
-!Files/*.svg
-!assets/*.png
-!assets/*.ttf
-!assets/*.ico
-!STORM PS4 PKG INSTALLER/assets/*.png
-!STORM PS4 PKG INSTALLER/assets/*.ttf
-!STORM PS4 PKG INSTALLER/sce_sys/*.png
-!STORM PS4 PKG INSTALLER/sce_sys/param.sfo
-
-# IDE & Environment
-.vs/
-.vscode/
-.idea/
-*.suo
-*.user
-Thumbs.db
-Desktop.ini
-*.log
-*.tmp
-*.tmp*
-node_modules/
+STORM_PKG/
+build/
+dist/
 __pycache__/
 *.pyc
+*.log
+*.tmp
+*.bak
 
-# STORM SOFT Security & Large File Shield
+# Secrets & certificates
 .env
-.env.*
 *credential*.json
 *secret*
 *.pfx
-*.cer
+*.p12
+*.jks
+*.keystore
 *.key
-deepseek_key.txt
-google-credentials.json
-installer/Output/
-*.wal
+*.pem
+*.cer
+*.crt
+
+# IDE / OS
+.vs/
+.vscode/
+Thumbs.db
+Desktop.ini
+.DS_Store
