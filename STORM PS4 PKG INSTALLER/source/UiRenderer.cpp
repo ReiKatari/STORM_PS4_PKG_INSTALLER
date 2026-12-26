@@ -249,15 +249,19 @@ static void DrawQueueTab(
         scene->DrawRectangle(l.tableX, rowY, l.tableW, l.rowH, sel ? th->rowSel : th->rowBg);
 
         int tid = st->tasks[i].taskId;
-        if (iconCache.find(tid) == iconCache.end() && strlen(st->tasks[i].iconPath) > 0) {
-            PNG* ic = new PNG(st->tasks[i].iconPath);
-            if (ic && ic->data) iconCache[tid] = ic;
-            else {
-                if (ic) delete ic;
+        auto icIt = iconCache.find(tid);
+        if (icIt == iconCache.end() && strlen(st->tasks[i].iconPath) > 0) {
+            PNG* loaded = new PNG(st->tasks[i].iconPath);
+            if (loaded && loaded->data) {
+                iconCache[tid] = loaded;
+                icIt = iconCache.find(tid);
+            } else {
+                if (loaded) delete loaded;
                 iconCache[tid] = NULL;
+                icIt = iconCache.find(tid);
             }
         }
-        PNG* ic = iconCache[tid];
+        PNG* ic = (icIt != iconCache.end()) ? icIt->second : NULL;
         if (ic) ic->Draw(scene, l.xICON, rowY + 6, 76, 76);
         else scene->DrawRectangle(l.xICON, rowY + 6, 76, 76, th->track);
 

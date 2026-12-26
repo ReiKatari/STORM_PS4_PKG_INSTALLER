@@ -9,18 +9,37 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     name: Build PS4 Package
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Read and Validate Version from Makefile
+        id: ver
+        run: |
+          VER=$(grep -E '^VERSION\s*:=' "STORM PS4 PKG INSTALLER/Makefile" | head -n1 | sed 's/.*:=\s*//' | tr -d ' \r')
+          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: Invalid Makefile VERSION '$VER' (must be X.Y.Z without v prefix)"
+            exit 1
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            if [[ "$TAG" != "$VER" ]]; then
+              echo "ERROR: Git tag '$TAG' does not match Makefile VERSION '$VER'"
+              exit 1
+            fi
+          fi
+          echo "version=$VER" >> $GITHUB_OUTPUT
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
@@ -31,25 +50,33 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld llvm libicu-dev make curl tar
-          curl -sSL -o /tmp/libssl1.1.deb http://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb
-          sudo dpkg -i /tmp/libssl1.1.deb || true
-          rm -f /tmp/libssl1.1.deb
+          if ! dpkg -s libssl1.1 >/dev/null 2>&1; then
+            curl -fsSL -o /tmp/libssl1.1.deb https://mirrors.edge.kernel.org/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb
+            echo "7cf39d70a639017d1dd7c8d36daa2258063608688e449fddf40ffdd46f992a78  /tmp/libssl1.1.deb" | sha256sum -c -
+            sudo dpkg -i /tmp/libssl1.1.deb
+            rm -f /tmp/libssl1.1.deb
+          fi
+
+      - name: Cache OpenOrbis PS4 Toolchain
+        id: cache-oo
+        uses: actions/cache@v4
+        with:
+          path: ~/OpenOrbis
+          key: openorbis-ps4-toolchain-v0.5.4-llvm18
 
       - name: Install OpenOrbis PS4 Toolchain
+        if: steps.cache-oo.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$HOME/OpenOrbis"
-          curl -sSL -o /tmp/toolchain.tar.gz https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
+          curl -fsSL -o /tmp/toolchain.tar.gz https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
           tar -xzf /tmp/toolchain.tar.gz --strip-components=2 -C "$HOME/OpenOrbis"
           rm -f /tmp/toolchain.tar.gz
-          chmod -R +x "$HOME/OpenOrbis/bin/linux" || true
+          chmod -R +x "$HOME/OpenOrbis/bin/linux"
+
+      - name: Configure OpenOrbis Environment
+        run: |
           echo "OO_PS4_TOOLCHAIN=$HOME/OpenOrbis" >> $GITHUB_ENV
           echo "$HOME/OpenOrbis/bin/linux" >> $GITHUB_PATH
-
-      - name: Read Version from Makefile
-        id: ver
-        run: |
-          VER=$(grep -E '^VERSION\s*:=' "STORM PS4 PKG INSTALLER/Makefile" | head -n1 | sed 's/.*:=\s*//' | tr -d ' \r')
-          echo "version=$VER" >> $GITHUB_OUTPUT
 
       - name: Compile and Build PS4 PKG
         env:
@@ -60,23 +87,40 @@ jobs:
           make
           test -f "IV0000-SPPI01313_00-STORMPKGINSTALL0.pkg"
           cp "IV0000-SPPI01313_00-STORMPKGINSTALL0.pkg" "../STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}.pkg"
-          sha256sum "../STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}.pkg"
+          (cd .. && sha256sum "STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}.pkg" | tee "SHA256SUMS.txt")
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}
-          path: STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}.pkg
+          path: |
+            STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}.pkg
+            SHA256SUMS.txt
           if-no-files-found: error
 
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Download Built Package
+        uses: actions/download-artifact@v4
+        with:
+          name: STORM_PS4_PKG_INSTALLER_${{ needs.build.outputs.version }}
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.ver.outputs.version }}
-          name: STORM PS4 PKG INSTALLER ${{ steps.ver.outputs.version }}
+          tag_name: ${{ needs.build.outputs.version }}
+          name: STORM PS4 PKG INSTALLER ${{ needs.build.outputs.version }}
           body_path: RELEASE_NOTES.md
-          files: STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}.pkg
+          files: |
+            STORM_PS4_PKG_INSTALLER_${{ needs.build.outputs.version }}.pkg
+            SHA256SUMS.txt
           draft: false
           prerelease: false
         env:

@@ -5,6 +5,7 @@
 #include "../include/Localization.h"
 #include "../include/ThreadHelper.h"
 #include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -22,7 +23,7 @@
 #define MSG_NOSIGNAL 0
 #endif
 
-#define APP_VERSION "2.1.2"
+#define APP_VERSION "2.1.3"
 #define MAX_HTTP_BUF (64 * 1024)
 #define INSTALL_QUEUE_MAX 64
 #define MAX_ACTIVE_CONNS 8
@@ -380,18 +381,34 @@ static void ExtractEndpoint(const char* request, char* outEndpoint, int maxLen) 
     strncpy(outEndpoint, pathStart, (size_t)len);
 }
 
+static void AppendSnprintfWs(char* buf, size_t cap, int* pos, const char* fmt, ...) {
+    if (!buf || !pos || cap == 0 || *pos < 0 || (size_t)(*pos) >= cap - 1) return;
+    size_t rem = cap - (size_t)(*pos);
+    va_list args;
+    va_start(args, fmt);
+    int n = vsnprintf(buf + *pos, rem, fmt, args);
+    va_end(args);
+    if (n <= 0) return;
+    if ((size_t)n >= rem) {
+        *pos = (int)(cap - 1);
+    } else {
+        *pos += n;
+    }
+}
+
 static int BuildVolumesJsonArray(char* out, size_t outSize, uint64_t* outUserTotal, uint64_t* outUserFree) {
     StorageInfo volumes[MAX_STORAGE_VOLUMES];
     int vCount = SystemInfo_GetAllVolumes(volumes, MAX_STORAGE_VOLUMES);
     if (outUserTotal) *outUserTotal = 0;
     if (outUserFree) *outUserFree = 0;
-    int pos = snprintf(out, outSize, "[");
+    int pos = 0;
+    AppendSnprintfWs(out, outSize, &pos, "[");
     for (int i = 0; i < vCount && (size_t)pos + 192 < outSize; i++) {
         if (strcmp(volumes[i].id, "user") == 0) {
             if (outUserTotal) *outUserTotal = volumes[i].totalBytes;
             if (outUserFree) *outUserFree = volumes[i].freeBytes;
         }
-        pos += snprintf(out + pos, outSize - pos,
+        AppendSnprintfWs(out, outSize, &pos,
             "%s{\"id\":\"%s\",\"path\":\"%s\",\"available\":true,"
             "\"totalBytes\":%llu,\"freeBytes\":%llu,\"availableBytes\":%llu,\"usedBytes\":%llu}",
             i > 0 ? "," : "", volumes[i].id, volumes[i].path,
@@ -400,7 +417,7 @@ static int BuildVolumesJsonArray(char* out, size_t outSize, uint64_t* outUserTot
             (unsigned long long)volumes[i].freeBytes,
             (unsigned long long)volumes[i].usedBytes);
     }
-    pos += snprintf(out + pos, outSize - pos, "]");
+    AppendSnprintfWs(out, outSize, &pos, "]");
     return pos;
 }
 
@@ -606,17 +623,18 @@ static void HandleListTasks(int conn) {
         return;
     }
     int count = s_installer->GetTasks(tasks, MAX_TASKS);
-    int pos = snprintf(json, (size_t)jsonCap, "{\"status\":\"success\",\"tasks\":[");
+    int pos = 0;
+    AppendSnprintfWs(json, (size_t)jsonCap, &pos, "{\"status\":\"success\",\"tasks\":[");
     for (int i = 0; i < count && pos + 420 < jsonCap; i++) {
         char escTitle[256];
         JsonEscapeWs(tasks[i].title, escTitle, sizeof(escTitle));
-        pos += snprintf(json + pos, (size_t)(jsonCap - pos),
+        AppendSnprintfWs(json, (size_t)jsonCap, &pos,
             "%s{\"task_id\":%d,\"reserved_task_id\":%d,\"title\":\"%s\",\"title_id\":\"%s\",\"progress\":%.2f,\"state\":\"%s\",\"category\":\"%s\",\"size\":%llu}",
             i > 0 ? "," : "", tasks[i].taskId, tasks[i].reservedTaskId, escTitle, tasks[i].titleId,
             tasks[i].progress * 100.0f, tasks[i].status, tasks[i].category,
             (unsigned long long)tasks[i].totalSize);
     }
-    snprintf(json + pos, (size_t)(jsonCap - pos), "]}\n");
+    AppendSnprintfWs(json, (size_t)jsonCap, &pos, "]}\n");
     WebServer_SendSuccess(conn, json);
     free(tasks);
     free(json);
@@ -648,12 +666,11 @@ static void HandleRequest(int conn, const char* peerIp) {
     char* body = strstr(buffer, "\r\n\r\n");
     body = body ? (body + 4) : buffer;
 
+    bool isPost = (strncmp(buffer, "POST ", 5) == 0);
     if (strncmp(buffer, "OPTIONS", 7) == 0) {
         const char* corsResponse =
-            "HTTP/1.1 200 OK\r\n"
-            "Access-Control-Allow-Origin: *\r\n"
+            "HTTP/1.1 204 No Content\r\n"
             "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
-            "Access-Control-Allow-Headers: *\r\n"
             "Content-Length: 0\r\n\r\n";
         SendAll(conn, corsResponse, strlen(corsResponse));
         free(buffer);
@@ -662,9 +679,11 @@ static void HandleRequest(int conn, const char* peerIp) {
     }
 
     if (strcmp(cleanPath, "/api/install") == 0) {
-        HandleInstallAsync(conn, peerIp, endpoint, body, false);
+        if (!isPost) { WebServer_SendError(conn, 405, "POST required"); }
+        else HandleInstallAsync(conn, peerIp, endpoint, body, false);
     } else if (strcmp(cleanPath, "/install/jobs") == 0) {
-        HandleInstallAsync(conn, peerIp, endpoint, body, true);
+        if (!isPost) { WebServer_SendError(conn, 405, "POST required"); }
+        else HandleInstallAsync(conn, peerIp, endpoint, body, true);
     } else if (strcmp(cleanPath, "/api/get_task_progress") == 0) {
         HandleGetTaskProgress(conn, body);
     } else if (strcmp(cleanPath, "/api/find_task") == 0 || strcmp(cleanPath, "/api/tasks") == 0) {
@@ -854,17 +873,18 @@ static void HandleRequest(int conn, const char* peerIp) {
             char* jsonBuf = (char*)malloc(128 * 1024);
             if (apps && jsonBuf) {
                 int count = s_installer->GetInstalledApps(apps, maxApps);
-                int pos = snprintf(jsonBuf, 128 * 1024, "{\"status\":\"success\",\"revision\":\"" APP_VERSION "\",\"apps\":[");
+                int pos = 0;
+                AppendSnprintfWs(jsonBuf, 128 * 1024, &pos, "{\"status\":\"success\",\"revision\":\"" APP_VERSION "\",\"apps\":[");
                 for (int i = 0; i < count && pos + 512 < 128 * 1024; i++) {
                     char escTitle[256];
                     JsonEscapeWs(apps[i].title, escTitle, sizeof(escTitle));
-                    pos += snprintf(jsonBuf + pos, 128 * 1024 - pos,
+                    AppendSnprintfWs(jsonBuf, 128 * 1024, &pos,
                         "%s{\"titleId\":\"%s\",\"title_id\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"hasPatch\":%s,\"category\":\"%s\",\"storage\":\"%s\",\"size\":%llu,\"sizeBytes\":%llu}",
                         i > 0 ? "," : "", apps[i].titleId, apps[i].titleId, escTitle,
                         apps[i].version, apps[i].hasPatch ? "true" : "false", apps[i].category, apps[i].storage,
                         (unsigned long long)apps[i].size, (unsigned long long)apps[i].size);
                 }
-                snprintf(jsonBuf + pos, 128 * 1024 - pos, "],\"next\":null}\n");
+                AppendSnprintfWs(jsonBuf, 128 * 1024, &pos, "],\"next\":null}\n");
                 WebServer_SendSuccess(conn, jsonBuf);
             } else {
                 WebServer_SendError(conn, 500, "Memory allocation failed");

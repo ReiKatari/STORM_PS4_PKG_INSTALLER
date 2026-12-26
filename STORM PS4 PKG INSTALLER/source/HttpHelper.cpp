@@ -18,7 +18,7 @@
 #define PKG_CONTENT_ID_OFFSET 0x40
 #define PKG_CONTENT_ID_SIZE   36
 
-#define HTTP_USER_AGENT       "STORM/2.1.2"
+#define HTTP_USER_AGENT       "STORM/2.1.3"
 #define HTTP_TIMEOUT_SHORT_US 5000000U
 #define HTTP_TIMEOUT_FILE_US  15000000U
 
@@ -125,13 +125,25 @@ void HttpHelper_Term() {
     pthread_mutex_unlock(&s_httpMutex);
 }
 
+static int AcquireHttpPoolId() {
+    pthread_mutex_lock(&s_httpMutex);
+    int pool = (s_initialized && s_httpPoolId >= 0) ? s_httpPoolId : -1;
+    pthread_mutex_unlock(&s_httpMutex);
+    if (pool < 0) {
+        if (HttpHelper_Init() < 0) return -1;
+        pthread_mutex_lock(&s_httpMutex);
+        pool = (s_initialized && s_httpPoolId >= 0) ? s_httpPoolId : -1;
+        pthread_mutex_unlock(&s_httpMutex);
+    }
+    return pool;
+}
+
 int64_t HttpHelper_GetFileSize(const char* url) {
     if (!url || !url[0]) return -1;
-    if (!s_initialized) {
-        if (HttpHelper_Init() < 0) return -1;
-    }
+    int poolId = AcquireHttpPoolId();
+    if (poolId < 0) return -1;
 
-    int templateId = sceHttpCreateTemplate(s_httpPoolId, HTTP_USER_AGENT, 1, 0);
+    int templateId = sceHttpCreateTemplate(poolId, HTTP_USER_AGENT, 1, 0);
     if (templateId < 0) return -1;
     ApplyHttpTimeouts(templateId, HTTP_TIMEOUT_SHORT_US);
 
@@ -403,6 +415,8 @@ bool HttpHelper_DownloadFile(const char* url, const char* localPath) {
     }
 
     bool ok = true;
+    const uint64_t MAX_LOCAL_DOWNLOAD_BYTES = 256ULL * 1024 * 1024;
+    uint64_t writtenTotal = 0;
     size_t bufSize = 128 * 1024;
     char* buf = (char*)malloc(bufSize);
     char smallBuf[4096];
@@ -416,6 +430,11 @@ bool HttpHelper_DownloadFile(const char* url, const char* localPath) {
             break;
         }
         if (r == 0) break;
+        writtenTotal += (uint64_t)r;
+        if (writtenTotal > MAX_LOCAL_DOWNLOAD_BYTES) {
+            ok = false;
+            break;
+        }
         ssize_t w = write(fd, activeBuf, (size_t)r);
         if (w != r) {
             ok = false;
@@ -437,12 +456,10 @@ int HttpHelper_GetText(const char* url, char* outBuf, int maxLen) {
     if (!url || !outBuf || maxLen <= 1) return -1;
     outBuf[0] = '\0';
 
-    if (!s_initialized) {
-        int initRet = HttpHelper_Init();
-        if (initRet < 0) return initRet;
-    }
+    int poolId = AcquireHttpPoolId();
+    if (poolId < 0) return -1;
 
-    int templateId = sceHttpCreateTemplate(s_httpPoolId, HTTP_USER_AGENT, 1, 0);
+    int templateId = sceHttpCreateTemplate(poolId, HTTP_USER_AGENT, 1, 0);
     if (templateId < 0) return templateId;
     ApplyHttpTimeouts(templateId, HTTP_TIMEOUT_SHORT_US);
 

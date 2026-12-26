@@ -322,13 +322,12 @@ bool SystemInfo_HasDoubleSpace(uint64_t requiredBytes) {
 
 bool SystemInfo_CheckHasEnoughSpace(uint64_t requiredBytes, uint64_t safetyMargin) {
     StorageInfo info;
-    // Check external HDD (/mnt/ext0) if present and larger, or internal /user
-    if (!SystemInfo_GetStorage("/user", &info)) return true;
-    if (info.freeBytes <= safetyMargin) return false;
-    if ((info.freeBytes - safetyMargin) >= requiredBytes) return true;
+    if (SystemInfo_GetStorage("/user", &info) && info.available && info.freeBytes > safetyMargin) {
+        if ((info.freeBytes - safetyMargin) >= requiredBytes) return true;
+    }
 
     StorageInfo ext;
-    if (SystemInfo_GetStorage("/mnt/ext0", &ext) && ext.freeBytes > safetyMargin) {
+    if (SystemInfo_GetStorage("/mnt/ext0", &ext) && ext.available && ext.freeBytes > safetyMargin) {
         if ((ext.freeBytes - safetyMargin) >= requiredBytes) return true;
     }
     return false;

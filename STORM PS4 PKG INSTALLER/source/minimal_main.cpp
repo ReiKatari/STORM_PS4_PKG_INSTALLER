@@ -1,4 +1,4 @@
-// STORM PS4 PKG INSTALLER 2.1.2 - 60 FPS Zero-Hitch UI, Exact FW 3.55-14.05, Live Temps, USB Browser, PC Catalog
+// STORM PS4 PKG INSTALLER 2.1.3 - 60 FPS Zero-Hitch UI, Exact FW 3.55-14.05, Live Temps, USB Browser, PC Catalog
 #include "../include/Graphics.h"
 #include "../include/UiRenderer.h"
 #include "../include/Installer.h"
@@ -33,7 +33,7 @@
 #endif
 
 #define PORT 12813
-#define APP_VER "2.1.2"
+#define APP_VER "2.1.3"
 #define DEFAULT_SENDER_PORT 8899
 #define MAX_USB_PKGS 256
 #define MAX_CATALOG_ITEMS 256
@@ -475,6 +475,21 @@ static void StartCatalogFetch() {
     pthread_attr_destroy(&attr);
 }
 
+static pthread_mutex_t s_bgJobMutex = PTHREAD_MUTEX_INITIALIZER;
+static volatile int s_activeBgJobs = 0;
+
+static void BgJobEnter() {
+    pthread_mutex_lock(&s_bgJobMutex);
+    s_activeBgJobs++;
+    pthread_mutex_unlock(&s_bgJobMutex);
+}
+
+static void BgJobLeave() {
+    pthread_mutex_lock(&s_bgJobMutex);
+    if (s_activeBgJobs > 0) s_activeBgJobs--;
+    pthread_mutex_unlock(&s_bgJobMutex);
+}
+
 struct LocalInstallJob {
     Installer* installer;
     char path[512];
@@ -482,6 +497,7 @@ struct LocalInstallJob {
 };
 
 static void* UsbInstallThread(void* arg) {
+    BgJobEnter();
     LocalInstallJob* job = (LocalInstallJob*)arg;
     int res = job->installer->InstallLocalPkg(job->path);
     s_forceTelemetryRefresh = true;
@@ -490,6 +506,7 @@ static void* UsbInstallThread(void* arg) {
     else snprintf(msg, sizeof(msg), "%s (0x%X): %s", Loc(STR_ERROR), (unsigned int)res, job->name);
     ShowNotification(msg);
     free(job);
+    BgJobLeave();
     return NULL;
 }
 
@@ -501,6 +518,7 @@ struct CatalogInstallJob {
 };
 
 static void* CatalogInstallThread(void* arg) {
+    BgJobEnter();
     CatalogInstallJob* job = (CatalogInstallJob*)arg;
     int res = job->installer->Install(job->url, job->title, job->size);
     s_forceTelemetryRefresh = true;
@@ -509,6 +527,7 @@ static void* CatalogInstallThread(void* arg) {
     else snprintf(msg, sizeof(msg), "%s (0x%X): %s", Loc(STR_ERROR), (unsigned int)res, job->title);
     ShowNotification(msg);
     free(job);
+    BgJobLeave();
     return NULL;
 }
 
@@ -546,7 +565,7 @@ int main() {
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
 
     sceKernelLoadStartModule("/app0/sce_module/libc.prx", 0, NULL, 0, NULL, NULL);
-    sceKernelLoadStartModule("/app0/sce_module/libjbc.prx", 0, NULL, 0, NULL, NULL);
+    // libjbc.prx is loaded once under mutex inside Installer::Init() -> jbc_init()
 
     // 2. Auto-detect Orbis OS language AFTER SystemService module is loaded
     Localization_Init();
@@ -967,6 +986,15 @@ int main() {
     if (telemetryThreadId >= 0) Thread_Join(telemetryThreadId);
     if (serverThreadId >= 0) Thread_Join(serverThreadId);
     if (workerThreadId >= 0) Thread_Join(workerThreadId);
+    // Wait for any detached USB/Catalog install threads before deleting installer (prevents UAF)
+    for (int w = 0; w < 250; w++) {
+        pthread_mutex_lock(&s_bgJobMutex);
+        int rem = s_activeBgJobs;
+        pthread_mutex_unlock(&s_bgJobMutex);
+        if (rem <= 0) break;
+        Thread_Sleep(20);
+    }
+    HttpHelper_Term();
     for (auto& kv : iconCache) { if (kv.second) delete kv.second; }
     if (bgCache) free(bgCache);
     delete[] catalogSnap;

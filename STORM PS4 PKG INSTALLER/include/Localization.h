@@ -3,13 +3,25 @@
 #include <stdint.h>
 #include <stddef.h>
 
+// Canonical 16 STORM SOFT languages in strict alphabetical endonym order
 enum class AppLanguage {
-    Russian = 0,
+    German = 0,
     English = 1,
-    German = 2,
+    Spanish = 2,
     French = 3,
-    Chinese = 4,
-    Japanese = 5
+    Italian = 4,
+    PortugueseBR = 5,
+    Vietnamese = 6,
+    Belarusian = 7,
+    Russian = 8,
+    Ukrainian = 9,
+    Urdu = 10,
+    Arabic = 11,
+    Hindi = 12,
+    Bengali = 13,
+    Japanese = 14,
+    Chinese = 15,
+    COUNT = 16
 };
 
 enum StringId {

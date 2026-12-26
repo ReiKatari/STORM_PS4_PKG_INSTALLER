@@ -15,7 +15,7 @@
 
 #include "../include/Common.h"
 
-// Fast integer alpha blend (no float math per pixel!)
+// Fast exact integer alpha blend (no float math per pixel!)
 static inline uint32_t BlendPixel(uint32_t dst, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     if (a == 255) return 0x80000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
     if (a == 0) return dst;
@@ -23,10 +23,60 @@ static inline uint32_t BlendPixel(uint32_t dst, uint8_t r, uint8_t g, uint8_t b,
     uint32_t dr = (dst >> 16) & 0xFFu;
     uint32_t dg = (dst >> 8) & 0xFFu;
     uint32_t db = dst & 0xFFu;
-    uint32_t out_r = (r * a + dr * inv) >> 8;
-    uint32_t out_g = (g * a + dg * inv) >> 8;
-    uint32_t out_b = (b * a + db * inv) >> 8;
+    uint32_t out_r = (r * a + dr * inv + 127u) / 255u;
+    uint32_t out_g = (g * a + dg * inv + 127u) / 255u;
+    uint32_t out_b = (b * a + db * inv + 127u) / 255u;
     return 0x80000000u | (out_r << 16) | (out_g << 8) | out_b;
+}
+
+// Shared PS4 system Unicode fallback fonts (CJK, Arabic/Urdu, Indic, Vietnamese, extended Cyrillic alongside Century Gothic)
+#define MAX_FALLBACK_FONTS 4
+static stbtt_fontinfo s_fbInfos[MAX_FALLBACK_FONTS];
+static uint8_t* s_fbBufs[MAX_FALLBACK_FONTS] = { NULL, NULL, NULL, NULL };
+static int s_fbCount = 0;
+static bool s_fbTried = false;
+
+static void EnsureFallbackFontsLoaded() {
+    if (s_fbTried) return;
+    s_fbTried = true;
+    const char* candidates[] = {
+        "/app0/assets/cjk_fallback.ttf",
+        "/preinst/common/font/DFHEI5-SONY.ttf",
+        "/preinst/common/font/n023055m.ttf",
+        "/preinst/common/font/SST-Arabic-Roman.ttf",
+        "/preinst/common/font/SST-Roman.ttf",
+        "/system_ex/common_ex/font/DFHEI5-SONY.ttf",
+        "/system_ex/common_ex/font/n023055m.ttf",
+        "/system_ex/common_ex/font/SST-Arabic-Roman.ttf",
+        "/system/common/font/DFHEI5-SONY.ttf",
+        NULL
+    };
+    for (int i = 0; candidates[i] != NULL && s_fbCount < MAX_FALLBACK_FONTS; i++) {
+        FILE* f = fopen(candidates[i], "rb");
+        if (!f) continue;
+        fseek(f, 0, SEEK_END);
+        long sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (sz <= 0 || sz > 24 * 1024 * 1024) {
+            fclose(f);
+            continue;
+        }
+        uint8_t* buf = (uint8_t*)malloc((size_t)sz);
+        if (!buf) {
+            fclose(f);
+            continue;
+        }
+        if ((long)fread(buf, 1, (size_t)sz, f) == sz &&
+            stbtt_InitFont(&s_fbInfos[s_fbCount], buf, stbtt_GetFontOffsetForIndex(buf, 0))) {
+            s_fbBufs[s_fbCount] = buf;
+            s_fbCount++;
+            fclose(f);
+            Log("Font: Unicode fallback #%d loaded from %s (%ld bytes)", s_fbCount, candidates[i], sz);
+            continue;
+        }
+        free(buf);
+        fclose(f);
+    }
 }
 
 static uint32_t Utf8NextCodepoint(const char** pStr) {
@@ -218,12 +268,28 @@ const CachedGlyph* Font::GetGlyph(uint32_t cp) {
         return &inserted.first->second;
     }
 
+    const stbtt_fontinfo* activeInfo = &info;
+    float activeScale = scale;
+    int glyphIdx = stbtt_FindGlyphIndex(&info, (int)cp);
+    if (glyphIdx == 0 && cp >= 0x0080u) {
+        EnsureFallbackFontsLoaded();
+        for (int fi = 0; fi < s_fbCount; fi++) {
+            if (!s_fbBufs[fi]) continue;
+            int fbIdx = stbtt_FindGlyphIndex(&s_fbInfos[fi], (int)cp);
+            if (fbIdx != 0) {
+                activeInfo = &s_fbInfos[fi];
+                activeScale = stbtt_ScaleForPixelHeight(&s_fbInfos[fi], (float)pixelHeight);
+                break;
+            }
+        }
+    }
+
     int ax = 0, lsb = 0;
-    stbtt_GetCodepointHMetrics(&info, (int)cp, &ax, &lsb);
-    g.advance = (int)(ax * scale);
+    stbtt_GetCodepointHMetrics(activeInfo, (int)cp, &ax, &lsb);
+    g.advance = (int)(ax * activeScale);
 
     int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
-    stbtt_GetCodepointBitmapBox(&info, (int)cp, scale, scale, &x1, &y1, &x2, &y2);
+    stbtt_GetCodepointBitmapBox(activeInfo, (int)cp, activeScale, activeScale, &x1, &y1, &x2, &y2);
     g.w = x2 - x1;
     g.h = y2 - y1;
     g.xoff = x1;
@@ -232,7 +298,7 @@ const CachedGlyph* Font::GetGlyph(uint32_t cp) {
     if (g.w > 0 && g.h > 0 && g.w <= 256 && g.h <= 256) {
         g.bitmap = (uint8_t*)malloc((size_t)(g.w * g.h));
         if (g.bitmap) {
-            stbtt_MakeCodepointBitmap(&info, g.bitmap, g.w, g.h, g.w, scale, scale, (int)cp);
+            stbtt_MakeCodepointBitmap(activeInfo, g.bitmap, g.w, g.h, g.w, activeScale, activeScale, (int)cp);
         }
     }
 

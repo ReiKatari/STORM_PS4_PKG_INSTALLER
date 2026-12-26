@@ -1,5 +1,6 @@
 #include "../include/Installer.h"
 #include "../include/HttpHelper.h"
+#include "../include/SystemInfo.h"
 #include "../include/libjbc.h"
 #include "../include/PkgUtils.h"
 #include "../include/Common.h"
@@ -263,22 +264,47 @@ static void CleanupOrphanedTempFiles(const char* tempDir) {
     if (removed > 0) Log("CleanupOrphanedTempFiles: removed %d stale files", removed);
 }
 
+static pthread_mutex_t s_appInstUtilMutex = PTHREAD_MUTEX_INITIALIZER;
+
+static void AppendSnprintf(char* buf, size_t cap, int* pos, const char* fmt, ...) {
+    if (!buf || !pos || cap == 0 || *pos < 0 || (size_t)(*pos) >= cap - 1) return;
+    size_t rem = cap - (size_t)(*pos);
+    va_list args;
+    va_start(args, fmt);
+    int n = vsnprintf(buf + *pos, rem, fmt, args);
+    va_end(args);
+    if (n <= 0) return;
+    if ((size_t)n >= rem) {
+        *pos = (int)(cap - 1);
+    } else {
+        *pos += n;
+    }
+}
+
 bool Installer::Init() {
     int rc;
-    Log("Installer::Init() starting (STORM PS4 PKG INSTALLER 2.1.2)...");
+    Log("Installer::Init() starting (STORM PS4 PKG INSTALLER 2.1.3)...");
 
     // Non-fatal libjbc jailbreak: works smoothly on FW 5.05-11.00 and falls back gracefully
     // to GoldHEN / HEN already-elevated privileges on FW 12.00-14.05+.
     jbcResult = jbc_init();
     Log("jbc_init() = %d", jbcResult);
     if (jbcResult >= 0 && jbc_get_cred && jbc_jailbreak_cred && jbc_set_cred) {
-        struct jbc_cred cred;
+        struct jbc_cred cred, orig_cred;
         memset(&cred, 0, sizeof(cred));
         int gc = jbc_get_cred(&cred);
         if (gc == 0) {
-            jbc_jailbreak_cred(&cred);
-            int sc = jbc_set_cred(&cred);
-            Log("jbc jailbreak applied (set=%d)", sc);
+            orig_cred = cred;
+            int jb = jbc_jailbreak_cred(&cred);
+            if (jb == 0) {
+                int sc = jbc_set_cred(&cred);
+                if (sc != 0) {
+                    jbc_set_cred(&orig_cred);
+                }
+                Log("jbc jailbreak applied (jb=%d, set=%d)", jb, sc);
+            } else {
+                Log("jbc_jailbreak_cred failed (ret=%d) - continuing with HEN privileges", jb);
+            }
         } else {
             Log("jbc_get_cred skipped (ret=%d) - continuing with HEN privileges", gc);
         }
@@ -611,8 +637,10 @@ int Installer::ProcessReservedInstall(int reservedTaskId, const char* url, const
         }
     }
 
-    // Fallback: direct local download + sceAppInstUtilAppInstallPkg (capped at 256 MB to protect /user)
-    bool allowLocalFallback = smallFile || fileSize == 0 || (fileSize > 0 && (uint64_t)fileSize <= (256ULL * 1024 * 1024));
+    // Fallback: direct local download + sceAppInstUtilAppInstallPkg (requires known fileSize <= 256 MB + pre-flight free space)
+    bool allowLocalFallback = fileSize > 0
+        && (uint64_t)fileSize <= (256ULL * 1024 * 1024)
+        && SystemInfo_CheckHasEnoughSpace((uint64_t)fileSize, 256ULL * 1024 * 1024);
     if (allowLocalFallback && (smallFile || res < 0)) {
         const char* tempDir = "/user/app/sppi_temp";
         mkdir(tempDir, 0777);
@@ -629,10 +657,15 @@ int Installer::ProcessReservedInstall(int reservedTaskId, const char* url, const
                 }
                 close(fd);
             }
-            if (validHdr && InitAppInstUtil()) {
-                sync();
-                res = sceAppInstUtilAppInstallPkg(localPath, NULL);
-                if (res >= 0) {
+            if (validHdr) {
+                pthread_mutex_lock(&s_appInstUtilMutex);
+                bool appInstReady = InitAppInstUtil();
+                if (appInstReady) {
+                    sync();
+                    res = sceAppInstUtilAppInstallPkg(localPath, NULL);
+                }
+                pthread_mutex_unlock(&s_appInstUtilMutex);
+                if (appInstReady && res >= 0) {
                     int fakeId = 10000 + myIconId;
                     pthread_mutex_lock(&mutex);
                     for (int i = 0; i < activeTaskCount; i++) {
@@ -951,12 +984,13 @@ int Installer::BuildAppDetailsJson(const char* titleId, char* outBuf, size_t buf
     int64_t appSize = GetAppSize(titleId);
     if (appSize < 0) appSize = 0;
 
-    int pos = snprintf(outBuf, bufSize,
-        "{\"revision\":\"2.1.2\",\"app\":{\"titleId\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"sizeBytes\":%llu},\"components\":[",
+    int pos = 0;
+    AppendSnprintf(outBuf, bufSize, &pos,
+        "{\"revision\":\"2.1.3\",\"app\":{\"titleId\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"sizeBytes\":%llu},\"components\":[",
         tid, escTitle, ver, (unsigned long long)appSize);
 
     // Base game
-    pos += snprintf(outBuf + pos, bufSize - pos,
+    AppendSnprintf(outBuf, bufSize, &pos,
         "{\"kind\":\"game\",\"componentId\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"sizeBytes\":%llu}",
         tid, escTitle, ver, (unsigned long long)appSize);
 
@@ -981,7 +1015,7 @@ int Installer::BuildAppDetailsJson(const char* titleId, char* outBuf, size_t buf
     }
     if (hasPatch && (size_t)pos + 160 < bufSize) {
         const char* pv = patchVer[0] ? patchVer : ver;
-        pos += snprintf(outBuf + pos, bufSize - pos,
+        AppendSnprintf(outBuf, bufSize, &pos,
             ",{\"kind\":\"patch\",\"componentId\":\"%s-PATCH\",\"title\":\"Update %s\",\"version\":\"%s\",\"sizeBytes\":0}",
             tid, pv, pv);
     }
@@ -996,20 +1030,21 @@ int Installer::BuildAppDetailsJson(const char* titleId, char* outBuf, size_t buf
         struct dirent* e;
         while ((e = readdir(d)) != NULL && (size_t)pos + 180 < bufSize) {
             if (e->d_name[0] == '.') continue;
-            pos += snprintf(outBuf + pos, bufSize - pos,
+            AppendSnprintf(outBuf, bufSize, &pos,
                 ",{\"kind\":\"dlc\",\"componentId\":\"%s\",\"title\":\"DLC %s\",\"sizeBytes\":0}",
                 e->d_name, e->d_name);
         }
         closedir(d);
     }
 
-    pos += snprintf(outBuf + pos, bufSize - pos, "],\"next\":null}\n");
+    AppendSnprintf(outBuf, bufSize, &pos, "],\"next\":null}\n");
     return pos;
 }
 
 int Installer::BuildSavesListJson(char* outBuf, size_t bufSize) {
     if (!outBuf || bufSize < 256) return -1;
-    int pos = snprintf(outBuf, bufSize, "{\"status\":\"success\",\"users\":[");
+    int pos = 0;
+    AppendSnprintf(outBuf, bufSize, &pos, "{\"status\":\"success\",\"users\":[");
     bool firstUser = true;
 
     DIR* homeDir = opendir("/user/home");
@@ -1053,9 +1088,9 @@ int Installer::BuildSavesListJson(char* outBuf, size_t bufSize) {
                 fclose(af);
             }
 
-            if (!firstUser) pos += snprintf(outBuf + pos, bufSize - pos, ",");
+            if (!firstUser) AppendSnprintf(outBuf, bufSize, &pos, ",");
             firstUser = false;
-            pos += snprintf(outBuf + pos, bufSize - pos,
+            AppendSnprintf(outBuf, bufSize, &pos,
                 "{\"userId\":\"%s\",\"username\":\"%s\",\"accountId\":\"%s\",\"saves\":[",
                 ue->d_name, escUser, accountIdHex);
 
@@ -1086,21 +1121,21 @@ int Installer::BuildSavesListJson(char* outBuf, size_t bufSize) {
                     int fileCount = 0;
                     uint64_t bytes = GetDirSizeShallow(saveDir, &fileCount);
 
-                    if (!firstSave) pos += snprintf(outBuf + pos, bufSize - pos, ",");
+                    if (!firstSave) AppendSnprintf(outBuf, bufSize, &pos, ",");
                     firstSave = false;
-                    pos += snprintf(outBuf + pos, bufSize - pos,
+                    AppendSnprintf(outBuf, bufSize, &pos,
                         "{\"titleId\":\"%s\",\"title\":\"%s\",\"path\":\"%s\",\"files\":%d,\"sizeBytes\":%llu,\"mtime\":%llu}",
                         se->d_name, escGame, saveDir, fileCount,
                         (unsigned long long)bytes, (unsigned long long)sst.st_mtime);
                 }
                 closedir(sd);
             }
-            pos += snprintf(outBuf + pos, bufSize - pos, "]}");
+            AppendSnprintf(outBuf, bufSize, &pos, "]}");
         }
         closedir(homeDir);
     }
 
-    pos += snprintf(outBuf + pos, bufSize - pos, "]}\n");
+    AppendSnprintf(outBuf, bufSize, &pos, "]}\n");
     return pos;
 }
 
