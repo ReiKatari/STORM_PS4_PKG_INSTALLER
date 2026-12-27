@@ -1,4 +1,4 @@
-// STORM PS4 PKG INSTALLER 2.1.3 - 60 FPS Zero-Hitch UI, Exact FW 3.55-14.05, Live Temps, USB Browser, PC Catalog
+// STORM PS4 PKG INSTALLER 2.1.4 - STORM HYPER VELVET 2.0.0 Native 1080p 60 FPS UI, Live Temps, USB Browser, PC Catalog
 #include "../include/Graphics.h"
 #include "../include/UiRenderer.h"
 #include "../include/Installer.h"
@@ -33,7 +33,7 @@
 #endif
 
 #define PORT 12813
-#define APP_VER "2.1.3"
+#define APP_VER "2.1.4"
 #define DEFAULT_SENDER_PORT 8899
 #define MAX_USB_PKGS 256
 #define MAX_CATALOG_ITEMS 256
@@ -680,11 +680,11 @@ int main() {
     uint32_t* bgCache = UiRenderer_BuildPrebakedBackground(bgPng);
     if (bgPng) { delete bgPng; bgPng = NULL; }
 
-    // 12. Load cached TrueType fonts (Century Gothic with Cyrillic + synthesized DS4 glyphs)
-    Font* fontHeader = new Font(century_gothic_ttf, century_gothic_ttf_len, 32);
-    Font* fontBold = new Font(century_gothic_ttf, century_gothic_ttf_len, 22);
-    Font* fontRegular = new Font(century_gothic_ttf, century_gothic_ttf_len, 20);
-    Font* fontSmall = new Font(century_gothic_ttf, century_gothic_ttf_len, 16);
+    // 12. Load cached TrueType fonts (Century Gothic with Cyrillic + synthesized DS4 glyphs, HYPER VELVET 2.0.0 bold headers)
+    Font* fontHeader = new Font(century_gothic_ttf, century_gothic_ttf_len, 32, true);
+    Font* fontBold = new Font(century_gothic_ttf, century_gothic_ttf_len, 22, true);
+    Font* fontRegular = new Font(century_gothic_ttf, century_gothic_ttf_len, 20, false);
+    Font* fontSmall = new Font(century_gothic_ttf, century_gothic_ttf_len, 18, false);
 
     UiFonts uiFonts = { fontHeader, fontBold, fontRegular, fontSmall };
     UiTheme uiTheme = UiRenderer_GetDefaultTheme();

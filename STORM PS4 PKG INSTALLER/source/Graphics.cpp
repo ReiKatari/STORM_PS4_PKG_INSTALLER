@@ -103,23 +103,37 @@ static uint32_t Utf8NextCodepoint(const char** pStr) {
     return cp;
 }
 
-Font::Font(const char* path, int pixelHeight)
-    : ascent(0), descent(0), lineGap(0), ttf_buffer(NULL), is_allocated(false), scale(0), pixelHeight(pixelHeight) {
+Font::Font(const char* path, int pixelHeight, bool bold)
+    : ascent(0), descent(0), lineGap(0), ttf_buffer(NULL), is_allocated(false), is_bold(bold), scale(0), pixelHeight(pixelHeight) {
     FILE* f = fopen(path, "rb");
     if (!f) {
         Log("Font: Failed to open %s", path);
         return;
     }
-    fseek(f, 0, SEEK_END);
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return;
+    }
     long size = ftell(f);
+    if (size <= 0 || size > 32 * 1024 * 1024) {
+        Log("Font: Invalid file size (%ld) for %s", size, path);
+        fclose(f);
+        return;
+    }
     fseek(f, 0, SEEK_SET);
-    ttf_buffer = (uint8_t*)malloc(size);
+    ttf_buffer = (uint8_t*)malloc((size_t)size);
     if (!ttf_buffer) {
         fclose(f);
         return;
     }
-    fread(ttf_buffer, 1, size, f);
+    size_t readBytes = fread(ttf_buffer, 1, (size_t)size, f);
     fclose(f);
+    if (readBytes != (size_t)size) {
+        Log("Font: Short read (%zu/%ld) for %s", readBytes, size, path);
+        free(ttf_buffer);
+        ttf_buffer = NULL;
+        return;
+    }
     is_allocated = true;
     if (!stbtt_InitFont(&info, ttf_buffer, stbtt_GetFontOffsetForIndex(ttf_buffer, 0))) {
         free(ttf_buffer);
@@ -131,8 +145,8 @@ Font::Font(const char* path, int pixelHeight)
     stbtt_GetFontVMetrics(&info, &ascent, &descent, &lineGap);
 }
 
-Font::Font(const uint8_t* buffer, size_t size, int pixelHeight)
-    : ascent(0), descent(0), lineGap(0), ttf_buffer(NULL), is_allocated(false), scale(0), pixelHeight(pixelHeight) {
+Font::Font(const uint8_t* buffer, size_t size, int pixelHeight, bool bold)
+    : ascent(0), descent(0), lineGap(0), ttf_buffer(NULL), is_allocated(false), is_bold(bold), scale(0), pixelHeight(pixelHeight) {
     if (!buffer || size == 0) return;
     ttf_buffer = (uint8_t*)buffer;
     if (!stbtt_InitFont(&info, ttf_buffer, stbtt_GetFontOffsetForIndex(ttf_buffer, 0))) {
@@ -317,7 +331,7 @@ int Font::GetTextWidth(const char* text) {
         if (prevCp != 0) {
             width += (int)(stbtt_GetCodepointKernAdvance(&info, (int)prevCp, (int)cp) * scale);
         }
-        width += g->advance;
+        width += g->advance + (is_bold ? 1 : 0);
         prevCp = cp;
     }
     return width;
@@ -356,10 +370,14 @@ int Font::DrawText(Scene2D* scene, int x, int y, const char* text, Color color) 
                     if (px < 0 || px >= fbW) continue;
                     uint8_t alpha = (uint8_t)((ga * color.a) >> 8);
                     row[px] = BlendPixel(row[px], color.r, color.g, color.b, alpha);
+                    if (is_bold && (px + 1) < fbW) {
+                        uint8_t boldAlpha = (uint8_t)((alpha * 192u) >> 8);
+                        row[px + 1] = BlendPixel(row[px + 1], color.r, color.g, color.b, boldAlpha);
+                    }
                 }
             }
         }
-        x += g->advance;
+        x += g->advance + (is_bold ? 1 : 0);
         prevCp = cp;
     }
     return x - startX;
@@ -383,8 +401,9 @@ int Font::DrawTextClipped(Scene2D* scene, int x, int y, int maxWidth, const char
     while ((cp = Utf8NextCodepoint(&ptr)) != 0) {
         int kern = (prevCp != 0) ? (int)(stbtt_GetCodepointKernAdvance(&info, (int)prevCp, (int)cp) * scale) : 0;
         const CachedGlyph* g = GetGlyph(cp);
-        if (curW + kern + g->advance + ellipsisW > maxWidth) break;
-        curW += kern + g->advance;
+        int adv = g->advance + (is_bold ? 1 : 0);
+        if (curW + kern + adv + ellipsisW > maxWidth) break;
+        curW += kern + adv;
         lastGoodEnd = ptr;
         prevCp = cp;
     }
@@ -419,9 +438,25 @@ Scene2D::Scene2D(int w, int h, int pixelDepth) {
 }
 
 Scene2D::~Scene2D() {
+    if (flipQueue) {
+        sceKernelDeleteEqueue(flipQueue);
+        flipQueue = 0;
+    }
+    if (video >= 0) {
+        sceVideoOutClose(video);
+        video = -1;
+    }
     if (frameBuffers) {
         free(frameBuffers);
         frameBuffers = NULL;
+    }
+    if (videoMem && directMemAllocationSize > 0) {
+        sceKernelMunmap(videoMem, directMemAllocationSize);
+        videoMem = NULL;
+    }
+    if (directMemAllocationSize > 0) {
+        sceKernelReleaseDirectMemory(directMemOff, directMemAllocationSize);
+        directMemAllocationSize = 0;
     }
 }
 
@@ -446,6 +481,7 @@ bool Scene2D::Init(size_t memSize, int numFrameBuffers) {
     int ret = sceVideoOutRegisterBuffers(video, 0, (void **)frameBuffers, numFrameBuffers, &attr);
     if (ret < 0) {
         Log("Graphics: sceVideoOutRegisterBuffers failed (0x%08X)", ret);
+        return false;
     }
     activeFrameBufferIdx = 0;
     return true;

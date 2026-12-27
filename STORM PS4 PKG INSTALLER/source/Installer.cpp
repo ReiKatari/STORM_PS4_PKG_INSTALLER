@@ -283,7 +283,7 @@ static void AppendSnprintf(char* buf, size_t cap, int* pos, const char* fmt, ...
 
 bool Installer::Init() {
     int rc;
-    Log("Installer::Init() starting (STORM PS4 PKG INSTALLER 2.1.3)...");
+    Log("Installer::Init() starting (STORM PS4 PKG INSTALLER 2.1.4)...");
 
     // Non-fatal libjbc jailbreak: works smoothly on FW 5.05-11.00 and falls back gracefully
     // to GoldHEN / HEN already-elevated privileges on FW 12.00-14.05+.
@@ -795,7 +795,9 @@ int Installer::InstallLocalPkg(const char* localPath) {
     }
 
     sync();
+    pthread_mutex_lock(&s_appInstUtilMutex);
     int res = sceAppInstUtilAppInstallPkg(localPath, NULL);
+    pthread_mutex_unlock(&s_appInstUtilMutex);
     Log("InstallLocalPkg: sceAppInstUtilAppInstallPkg(%s) = 0x%08X", localPath, res);
 
     pthread_mutex_lock(&mutex);
@@ -985,12 +987,13 @@ int Installer::BuildAppDetailsJson(const char* titleId, char* outBuf, size_t buf
     if (appSize < 0) appSize = 0;
 
     int pos = 0;
-    AppendSnprintf(outBuf, bufSize, &pos,
-        "{\"revision\":\"2.1.3\",\"app\":{\"titleId\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"sizeBytes\":%llu},\"components\":[",
+    const size_t bodyLimit = (bufSize > 32) ? (bufSize - 32) : bufSize;
+    AppendSnprintf(outBuf, bodyLimit, &pos,
+        "{\"revision\":\"2.1.4\",\"app\":{\"titleId\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"sizeBytes\":%llu},\"components\":[",
         tid, escTitle, ver, (unsigned long long)appSize);
 
     // Base game
-    AppendSnprintf(outBuf, bufSize, &pos,
+    AppendSnprintf(outBuf, bodyLimit, &pos,
         "{\"kind\":\"game\",\"componentId\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"sizeBytes\":%llu}",
         tid, escTitle, ver, (unsigned long long)appSize);
 
@@ -1013,9 +1016,9 @@ int Installer::BuildAppDetailsJson(const char* titleId, char* outBuf, size_t buf
             ReadAppMetaSfo(pSfo, NULL, 0, NULL, 0, NULL, 0, patchVer, sizeof(patchVer));
         }
     }
-    if (hasPatch && (size_t)pos + 160 < bufSize) {
+    if (hasPatch && (size_t)pos + 160 < bodyLimit) {
         const char* pv = patchVer[0] ? patchVer : ver;
-        AppendSnprintf(outBuf, bufSize, &pos,
+        AppendSnprintf(outBuf, bodyLimit, &pos,
             ",{\"kind\":\"patch\",\"componentId\":\"%s-PATCH\",\"title\":\"Update %s\",\"version\":\"%s\",\"sizeBytes\":0}",
             tid, pv, pv);
     }
@@ -1028,9 +1031,9 @@ int Installer::BuildAppDetailsJson(const char* titleId, char* outBuf, size_t buf
         DIR* d = opendir(dlcDir);
         if (!d) continue;
         struct dirent* e;
-        while ((e = readdir(d)) != NULL && (size_t)pos + 180 < bufSize) {
+        while ((e = readdir(d)) != NULL && (size_t)pos + 180 < bodyLimit) {
             if (e->d_name[0] == '.') continue;
-            AppendSnprintf(outBuf, bufSize, &pos,
+            AppendSnprintf(outBuf, bodyLimit, &pos,
                 ",{\"kind\":\"dlc\",\"componentId\":\"%s\",\"title\":\"DLC %s\",\"sizeBytes\":0}",
                 e->d_name, e->d_name);
         }
@@ -1044,13 +1047,14 @@ int Installer::BuildAppDetailsJson(const char* titleId, char* outBuf, size_t buf
 int Installer::BuildSavesListJson(char* outBuf, size_t bufSize) {
     if (!outBuf || bufSize < 256) return -1;
     int pos = 0;
-    AppendSnprintf(outBuf, bufSize, &pos, "{\"status\":\"success\",\"users\":[");
+    const size_t bodyLimit = (bufSize > 32) ? (bufSize - 32) : bufSize;
+    AppendSnprintf(outBuf, bodyLimit, &pos, "{\"status\":\"success\",\"users\":[");
     bool firstUser = true;
 
     DIR* homeDir = opendir("/user/home");
     if (homeDir) {
         struct dirent* ue;
-        while ((ue = readdir(homeDir)) != NULL && (size_t)pos + 512 < bufSize) {
+        while ((ue = readdir(homeDir)) != NULL && (size_t)pos + 512 < bodyLimit) {
             if (ue->d_name[0] == '.') continue;
             char userPath[256];
             snprintf(userPath, sizeof(userPath), "/user/home/%s", ue->d_name);
@@ -1088,9 +1092,9 @@ int Installer::BuildSavesListJson(char* outBuf, size_t bufSize) {
                 fclose(af);
             }
 
-            if (!firstUser) AppendSnprintf(outBuf, bufSize, &pos, ",");
+            if (!firstUser) AppendSnprintf(outBuf, bodyLimit, &pos, ",");
             firstUser = false;
-            AppendSnprintf(outBuf, bufSize, &pos,
+            AppendSnprintf(outBuf, bodyLimit, &pos,
                 "{\"userId\":\"%s\",\"username\":\"%s\",\"accountId\":\"%s\",\"saves\":[",
                 ue->d_name, escUser, accountIdHex);
 
@@ -1100,7 +1104,7 @@ int Installer::BuildSavesListJson(char* outBuf, size_t bufSize) {
             bool firstSave = true;
             if (sd) {
                 struct dirent* se;
-                while ((se = readdir(sd)) != NULL && (size_t)pos + 384 < bufSize) {
+                while ((se = readdir(sd)) != NULL && (size_t)pos + 384 < bodyLimit) {
                     if (se->d_name[0] == '.') continue;
                     char saveDir[512];
                     snprintf(saveDir, sizeof(saveDir), "%s/%s", saveRoot, se->d_name);
@@ -1121,9 +1125,9 @@ int Installer::BuildSavesListJson(char* outBuf, size_t bufSize) {
                     int fileCount = 0;
                     uint64_t bytes = GetDirSizeShallow(saveDir, &fileCount);
 
-                    if (!firstSave) AppendSnprintf(outBuf, bufSize, &pos, ",");
+                    if (!firstSave) AppendSnprintf(outBuf, bodyLimit, &pos, ",");
                     firstSave = false;
-                    AppendSnprintf(outBuf, bufSize, &pos,
+                    AppendSnprintf(outBuf, bodyLimit, &pos,
                         "{\"titleId\":\"%s\",\"title\":\"%s\",\"path\":\"%s\",\"files\":%d,\"sizeBytes\":%llu,\"mtime\":%llu}",
                         se->d_name, escGame, saveDir, fileCount,
                         (unsigned long long)bytes, (unsigned long long)sst.st_mtime);

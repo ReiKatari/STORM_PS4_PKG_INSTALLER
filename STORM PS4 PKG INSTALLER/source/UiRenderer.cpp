@@ -22,18 +22,54 @@ static void SanitizeTitleCopy(const char* src, char* dst, size_t dstSize) {
 
 UiTheme UiRenderer_GetDefaultTheme() {
     UiTheme t;
-    t.header = {20, 16, 38, 255};
-    t.accent = {139, 92, 246, 255}; // Violet #8B5CF6
-    t.cyan = {6, 182, 212, 255};     // Cyan #06B6D4
-    t.text = {248, 250, 252, 255};
-    t.muted = {180, 169, 214, 255};
-    t.success = {52, 211, 153, 255};
-    t.amber = {251, 191, 36, 255};
-    t.error = {251, 113, 133, 255};
-    t.rowBg = {26, 21, 50, 225};
-    t.rowSel = {46, 38, 82, 245};
-    t.track = {18, 14, 34, 255};
+    // STORM HYPER VELVET 2.0.0 (MIDNIGHT canonical tokens)
+    t.header = {20, 16, 38, 255};     // --bg-2 #141026
+    t.accent = {139, 92, 246, 255};   // Violet #8B5CF6
+    t.cyan = {34, 211, 238, 255};     // --ico-cyan #22D3EE
+    t.text = {248, 250, 252, 255};    // --text #F8FAFC
+    t.muted = {194, 184, 226, 255};   // WCAG AA TV-tuned muted
+    t.success = {52, 211, 153, 255};  // --ico-emerald #34D399
+    t.amber = {251, 191, 36, 255};    // --ico-amber #FBBF24
+    t.error = {251, 113, 133, 255};   // --ico-rose #FB7185
+    t.rowBg = {25, 19, 48, 230};      // --surface-solid #191330
+    t.rowSel = {46, 38, 82, 248};     // --hover #2E2652
+    t.track = {13, 11, 24, 255};      // --bg #0D0B18
     return t;
+}
+
+// STORM HYPER VELVET 2.0.0: Thin 1px directional faceted bevel (--f-top/--f-left/--f-bot/--f-right)
+static void DrawFacetedBox(Scene2D* scene, int x, int y, int w, int h, Color fill, bool active, Color accent) {
+    if (!scene || w <= 2 || h <= 2) return;
+    scene->DrawRectangle(x, y, w, h, fill);
+    Color fTop(218, 206, 255, active ? 130 : 77);
+    Color fLeft(218, 206, 255, active ? 105 : 56);
+    Color fBot(4, 2, 12, 214);
+    Color fRight(4, 2, 12, 180);
+    scene->DrawRectangle(x, y, w, 1, fTop);
+    scene->DrawRectangle(x, y, 1, h, fLeft);
+    scene->DrawRectangle(x, y + h - 1, w, 1, fBot);
+    scene->DrawRectangle(x + w - 1, y, 1, h, fRight);
+    if (active) {
+        // Velvet Neumorph focus highlight rail
+        scene->DrawRectangle(x, y, 4, h, accent);
+        scene->DrawRectangle(x, y, w, 2, accent);
+    }
+}
+
+// STORM HYPER VELVET 2.0.0: Harmonized jewel status/action pill strictly with #FFFFFF text (>=4.5:1)
+static void DrawJewelPill(Scene2D* scene, Font* font, int x, int y, int w, int h, Color topFill, const char* label) {
+    if (!scene || !font || !label || w <= 8 || h <= 8) return;
+    Color botFill(
+        (uint8_t)((topFill.r * 210u) >> 8),
+        (uint8_t)((topFill.g * 210u) >> 8),
+        (uint8_t)((topFill.b * 210u) >> 8),
+        255);
+    int half = h / 2;
+    scene->DrawRectangle(x, y, w, half, topFill);
+    scene->DrawRectangle(x, y + half, w, h - half, botFill);
+    scene->DrawRectangle(x, y, w, 1, Color(255, 255, 255, 72));
+    scene->DrawRectangle(x, y + h - 1, w, 1, Color(0, 0, 0, 145));
+    font->DrawTextClipped(scene, x + 12, y + (h - font->pixelHeight) / 2 - 1, w - 24, label, Color(255, 255, 255, 255));
 }
 
 void UiRenderer_FormatSizeCompact(uint64_t bytes, char* out, size_t outSize) {
@@ -113,39 +149,40 @@ static TableLayout MakeTableLayout() {
 }
 
 static void DrawHeader(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, const UiRenderState* st) {
-    // Header bar (115px)
-    scene->DrawRectangle(0, 0, FRAME_WIDTH, 115, th->header);
-    scene->DrawRectangle(0, 113, FRAME_WIDTH, 2, th->cyan);
+    // Header bar (116px) with subtle HYPER VELVET 1px bottom bevel
+    scene->DrawRectangle(0, 0, FRAME_WIDTH, 116, th->header);
+    scene->DrawRectangle(0, 114, FRAME_WIDTH, 1, Color(218, 206, 255, 77));
+    scene->DrawRectangle(0, 115, FRAME_WIDTH, 1, th->cyan);
 
-    fonts->header->DrawText(scene, 48, 24, Loc(STR_APP_TITLE), th->text);
+    fonts->header->DrawTextClipped(scene, 48, 22, 590, Loc(STR_APP_TITLE), th->text);
 
-    // Live APU/SoC Temperature Readout
-    char cpuBuf[16], socBuf[16], tempLine[64];
+    // Live localized APU / SoC Temperature Readout
+    char cpuBuf[16], socBuf[16], tempLine[96];
     if (st->cpuTempC >= 0) snprintf(cpuBuf, sizeof(cpuBuf), "%dC", st->cpuTempC);
     else strcpy(cpuBuf, "-");
     if (st->socTempC >= 0) snprintf(socBuf, sizeof(socBuf), "%dC", st->socTempC);
     else strcpy(socBuf, "-");
-    snprintf(tempLine, sizeof(tempLine), "APU %s / SoC %s", cpuBuf, socBuf);
+    snprintf(tempLine, sizeof(tempLine), "%s: %s / SoC: %s", Loc(STR_APU_TEMP), cpuBuf, socBuf);
     int maxTemp = (st->cpuTempC > st->socTempC) ? st->cpuTempC : st->socTempC;
     Color tempCol = (maxTemp < 0) ? th->muted : ((maxTemp < 75) ? th->success : ((maxTemp <= 80) ? th->amber : th->error));
-    fonts->bold->DrawText(scene, 680, 32, tempLine, tempCol);
+    fonts->bold->DrawTextClipped(scene, 650, 30, 430, tempLine, tempCol);
 
     const SystemModelInfo* sysInfo = SystemInfo_Get();
-    char sysLine[160];
+    char sysLine[192];
     snprintf(sysLine, sizeof(sysLine), "%s  |  %s %s  |  %s %s  |  %s",
              sysInfo->modelName, Loc(STR_FW_SHORT), sysInfo->firmwareStr,
              sysInfo->henName, sysInfo->henVersion, Loc(STR_DISCOVERY));
-    fonts->small->DrawText(scene, 48, 76, sysLine, th->muted);
+    fonts->small->DrawTextClipped(scene, 48, 76, 590, sysLine, th->muted);
 
-    char langHint[64];
+    char langHint[80];
     snprintf(langHint, sizeof(langHint), "\xE2\x96\xB3 [%s] %s", Localization_GetLanguageCode(), Loc(STR_LANG_NAME));
-    fonts->small->DrawText(scene, 680, 76, langHint, th->cyan);
+    fonts->small->DrawTextClipped(scene, 650, 76, 430, langHint, th->cyan);
 
-    char statusLine[160];
+    char statusLine[192];
     snprintf(statusLine, sizeof(statusLine), "%s : %d / %d / %d  |  %s",
              st->ipAddr ? st->ipAddr : "0.0.0.0", st->primaryPort, WebServer_GetRpiPort(), WebServer_GetPkgFlowPort(),
              st->serverRunning ? Loc(STR_ONLINE) : Loc(STR_OFFLINE));
-    fonts->bold->DrawText(scene, 1100, 32, statusLine, st->serverRunning ? th->success : th->error);
+    fonts->bold->DrawTextClipped(scene, 1100, 30, 772, statusLine, st->serverRunning ? th->success : th->error);
 
     // Multi-volume storage badge (INT + EXT0 + USB0)
     char volBadge[160] = {0};
@@ -161,34 +198,33 @@ static void DrawHeader(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, 
                           "%s%s %.0fG", vbPos > 0 ? "  |  " : "", label, st->volumes[v].freeGB);
     }
     if (volBadge[0] == '\0') snprintf(volBadge, sizeof(volBadge), "%s: -", Loc(STR_STORAGE));
-    fonts->small->DrawText(scene, 1100, 76, volBadge, (st->userStorage && st->userStorage->isLowSpace) ? th->error : th->text);
+    fonts->small->DrawTextClipped(scene, 1100, 76, 495, volBadge, (st->userStorage && st->userStorage->isLowSpace) ? th->error : th->text);
 
-    // Gauge bar for internal /user free ratio
-    int barX = 1610, barY = 78, barW = 200, barH = 12;
-    scene->DrawRectangle(barX - 1, barY - 1, barW + 2, barH + 2, Color(139, 92, 246, 255));
-    scene->DrawRectangle(barX, barY, barW, barH, th->track);
+    // Faceted gauge bar for internal /user free ratio
+    int barX = 1610, barY = 78, barW = 200, barH = 14;
+    DrawFacetedBox(scene, barX, barY, barW, barH, th->track, false, th->accent);
     bool userAvail = (st->userStorage && st->userStorage->available);
-    int fillW = userAvail ? (barW * (100 - st->userStorage->percentUsed)) / 100 : 0;
+    int fillW = userAvail ? ((barW - 2) * (100 - st->userStorage->percentUsed)) / 100 : 0;
     if (fillW < 0) fillW = 0;
-    if (fillW > barW) fillW = barW;
-    scene->DrawRectangle(barX, barY, fillW, barH, (st->userStorage && st->userStorage->isLowSpace) ? th->error : th->success);
+    if (fillW > barW - 2) fillW = barW - 2;
+    if (fillW > 0) {
+        scene->DrawRectangle(barX + 1, barY + 1, fillW, barH - 2,
+                             (st->userStorage && st->userStorage->isLowSpace) ? th->error : th->success);
+    }
 
     char pctStr[16];
     snprintf(pctStr, sizeof(pctStr), "%d%%", userAvail ? (100 - st->userStorage->percentUsed) : 0);
-    fonts->small->DrawText(scene, barX + barW + 10, 74, pctStr, th->muted);
+    fonts->bold->DrawText(scene, barX + barW + 10, 72, pctStr, th->muted);
 }
 
 static void DrawTabBar(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, const UiRenderState* st) {
-    int tabY = 128, tabH = 44, tabW = 260, tabGap = 16;
+    int tabY = 128, tabH = 44, tabW = 280, tabGap = 16;
     const char* tabLabels[3] = { Loc(STR_TAB_QUEUE), Loc(STR_TAB_USB), Loc(STR_TAB_CATALOG) };
     int tabCounts[3] = { st->taskCount, st->usbCount, st->catalogCount };
     for (int t = 0; t < 3; t++) {
         int tx = 48 + t * (tabW + tabGap);
         bool active = (t == st->activeTab);
-        if (active) {
-            scene->DrawRectangle(tx - 2, tabY - 2, tabW + 4, tabH + 4, th->cyan);
-        }
-        scene->DrawRectangle(tx, tabY, tabW, tabH, active ? th->rowSel : th->rowBg);
+        DrawFacetedBox(scene, tx, tabY, tabW, tabH, active ? th->rowSel : th->rowBg, active, th->cyan);
         char tl[96];
         snprintf(tl, sizeof(tl), "%s (%d)", tabLabels[t], tabCounts[t]);
         fonts->bold->DrawTextClipped(scene, tx + 20, tabY + 10, tabW - 32, tl, active ? th->text : th->muted);
@@ -237,7 +273,7 @@ static void DrawQueueTab(
     fonts->bold->DrawText(scene, l.xPROG, l.tableY, Loc(STR_COL_PROGRESS), th->muted);
 
     if (st->taskCount == 0) {
-        scene->DrawRectangle(l.tableX, l.tableY + 42, l.tableW, 120, th->rowBg);
+        DrawFacetedBox(scene, l.tableX, l.tableY + 42, l.tableW, 120, th->rowBg, false, th->accent);
         fonts->bold->DrawText(scene, l.tableX + 60, l.tableY + 88, Loc(STR_WAITING_PACKAGES), th->muted);
     }
 
@@ -245,8 +281,7 @@ static void DrawQueueTab(
         int vis = i - st->scrollOffsets[0];
         int rowY = l.tableY + 38 + vis * (l.rowH + l.rowGap);
         bool sel = (i == st->selectedRows[0]);
-        if (sel) scene->DrawRectangle(l.tableX - 3, rowY - 3, l.tableW + 6, l.rowH + 6, th->accent);
-        scene->DrawRectangle(l.tableX, rowY, l.tableW, l.rowH, sel ? th->rowSel : th->rowBg);
+        DrawFacetedBox(scene, l.tableX, rowY, l.tableW, l.rowH, sel ? th->rowSel : th->rowBg, sel, th->accent);
 
         int tid = st->tasks[i].taskId;
         auto icIt = iconCache.find(tid);
@@ -263,7 +298,7 @@ static void DrawQueueTab(
         }
         PNG* ic = (icIt != iconCache.end()) ? icIt->second : NULL;
         if (ic) ic->Draw(scene, l.xICON, rowY + 6, 76, 76);
-        else scene->DrawRectangle(l.xICON, rowY + 6, 76, 76, th->track);
+        else DrawFacetedBox(scene, l.xICON, rowY + 6, 76, 76, th->track, false, th->accent);
 
         char idStr[16];
         snprintf(idStr, sizeof(idStr), "#%d", tid);
@@ -274,23 +309,24 @@ static void DrawQueueTab(
 
         const char* stTxt = st->tasks[i].status;
         Color stCol = th->text;
-        if (strstr(st->tasks[i].status, "Downloading")) { stTxt = Loc(STR_DOWNLOADING); stCol = th->cyan; }
-        else if (strstr(st->tasks[i].status, "Installing")) { stTxt = Loc(STR_INSTALLING); stCol = th->accent; }
-        else if (strstr(st->tasks[i].status, "Paused")) { stTxt = Loc(STR_PAUSED); stCol = th->amber; }
-        else if (strstr(st->tasks[i].status, "Stopped")) { stTxt = Loc(STR_STOPPED); stCol = th->error; }
-        else if (strstr(st->tasks[i].status, "Completed") || strstr(st->tasks[i].status, "Installed")) { stTxt = Loc(STR_COMPLETED); stCol = th->success; }
-        else if (strstr(st->tasks[i].status, "Err") || strstr(st->tasks[i].status, "Error")) { stTxt = Loc(STR_ERROR); stCol = th->error; }
-        else if (strstr(st->tasks[i].status, "Preparing")) { stTxt = Loc(STR_PREPARING); stCol = th->muted; }
-        else if (strstr(st->tasks[i].status, "Pending")) { stTxt = Loc(STR_PENDING); stCol = th->muted; }
+        Color pillCol(71, 85, 105, 255); // Platinum neutral jewel
+        if (strstr(st->tasks[i].status, "Downloading")) { stTxt = Loc(STR_DOWNLOADING); stCol = th->cyan; pillCol = Color(14, 116, 144, 255); }
+        else if (strstr(st->tasks[i].status, "Installing")) { stTxt = Loc(STR_INSTALLING); stCol = th->accent; pillCol = Color(124, 58, 237, 255); }
+        else if (strstr(st->tasks[i].status, "Paused")) { stTxt = Loc(STR_PAUSED); stCol = th->amber; pillCol = Color(180, 83, 9, 255); }
+        else if (strstr(st->tasks[i].status, "Stopped")) { stTxt = Loc(STR_STOPPED); stCol = th->error; pillCol = Color(220, 38, 38, 255); }
+        else if (strstr(st->tasks[i].status, "Completed") || strstr(st->tasks[i].status, "Installed")) { stTxt = Loc(STR_COMPLETED); stCol = th->success; pillCol = Color(4, 120, 87, 255); }
+        else if (strstr(st->tasks[i].status, "Err") || strstr(st->tasks[i].status, "Error")) { stTxt = Loc(STR_ERROR); stCol = th->error; pillCol = Color(220, 38, 38, 255); }
+        else if (strstr(st->tasks[i].status, "Preparing")) { stTxt = Loc(STR_PREPARING); stCol = th->muted; pillCol = Color(79, 70, 229, 255); }
+        else if (strstr(st->tasks[i].status, "Pending")) { stTxt = Loc(STR_PENDING); stCol = th->muted; pillCol = Color(71, 85, 105, 255); }
 
         char cleanTitle[128];
         SanitizeTitleCopy(st->tasks[i].title, cleanTitle, sizeof(cleanTitle));
         fonts->regular->DrawText(scene, l.xID, rowY + 32, idStr, th->text);
-        fonts->regular->DrawText(scene, l.xCAT, rowY + 32, LocCategory(st->tasks[i].category), th->cyan);
+        fonts->regular->DrawTextClipped(scene, l.xCAT, rowY + 32, l.xICON - l.xCAT - 10, LocCategory(st->tasks[i].category), th->cyan);
         fonts->regular->DrawTextClipped(scene, l.xTITLE, rowY + 32, l.xTITLEID - l.xTITLE - 20, cleanTitle, th->text);
         fonts->regular->DrawText(scene, l.xTITLEID, rowY + 32, st->tasks[i].titleId, th->muted);
         fonts->regular->DrawText(scene, l.xSIZE, rowY + 32, szStr, th->text);
-        fonts->regular->DrawTextClipped(scene, l.xSTATUS, rowY + 32, l.xPROG - l.xSTATUS - 12, stTxt, stCol);
+        DrawJewelPill(scene, fonts->small, l.xSTATUS, rowY + 24, l.xPROG - l.xSTATUS - 16, 36, pillCol, stTxt);
         fonts->bold->DrawText(scene, l.xPROG, rowY + 32, progStr, stCol);
 
         int pBarW = l.tableW - 24;
@@ -309,7 +345,7 @@ static void DrawUsbTab(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, 
     fonts->bold->DrawText(scene, l.xSTATUS, l.tableY, Loc(STR_COL_STATUS), th->muted);
 
     if (st->usbCount == 0) {
-        scene->DrawRectangle(l.tableX, l.tableY + 42, l.tableW, 120, th->rowBg);
+        DrawFacetedBox(scene, l.tableX, l.tableY + 42, l.tableW, 120, th->rowBg, false, th->accent);
         fonts->bold->DrawText(scene, l.tableX + 60, l.tableY + 88, st->usbScanning ? Loc(STR_SCANNING_USB) : Loc(STR_NO_USB_PKGS), th->muted);
     }
 
@@ -317,8 +353,7 @@ static void DrawUsbTab(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, 
         int vis = i - st->scrollOffsets[1];
         int rowY = l.tableY + 38 + vis * (l.rowH + l.rowGap);
         bool sel = (i == st->selectedRows[1]);
-        if (sel) scene->DrawRectangle(l.tableX - 3, rowY - 3, l.tableW + 6, l.rowH + 6, th->accent);
-        scene->DrawRectangle(l.tableX, rowY, l.tableW, l.rowH, sel ? th->rowSel : th->rowBg);
+        DrawFacetedBox(scene, l.tableX, rowY, l.tableW, l.rowH, sel ? th->rowSel : th->rowBg, sel, th->accent);
 
         char idStr[16];
         snprintf(idStr, sizeof(idStr), "#%d", i + 1);
@@ -330,9 +365,12 @@ static void DrawUsbTab(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, 
         fonts->regular->DrawText(scene, l.xCAT, rowY + 32, drive, th->cyan);
         fonts->regular->DrawTextClipped(scene, l.xTITLE, rowY + 32, l.xSIZE - l.xTITLE - 20, st->usbPkgs[i].name, th->text);
         fonts->regular->DrawText(scene, l.xSIZE, rowY + 32, szStr, th->text);
-        fonts->bold->DrawTextClipped(scene, l.xSTATUS, rowY + 32, (l.tableX + l.tableW - 16) - l.xSTATUS,
-                                     sel ? Loc(STR_ACTION_INSTALL) : Loc(STR_STATUS_LOCAL_PKG),
-                                     sel ? th->success : th->muted);
+        int pillW = (l.tableX + l.tableW - 20) - l.xSTATUS;
+        if (sel) {
+            DrawJewelPill(scene, fonts->small, l.xSTATUS, rowY + 24, pillW, 38, Color(4, 120, 87, 255), Loc(STR_ACTION_INSTALL));
+        } else {
+            fonts->bold->DrawTextClipped(scene, l.xSTATUS, rowY + 32, pillW, Loc(STR_STATUS_LOCAL_PKG), th->muted);
+        }
     }
 }
 
@@ -341,7 +379,7 @@ static void DrawCatalogTab(Scene2D* scene, const UiFonts* fonts, const UiTheme* 
     if (st->catFetching) snprintf(headInfo, sizeof(headInfo), "%s", Loc(STR_LOADING_CATALOG));
     else if (st->catStatus && st->catStatus[0]) snprintf(headInfo, sizeof(headInfo), "SENDER: %s", st->catStatus);
     else snprintf(headInfo, sizeof(headInfo), "%s", Loc(STR_CONNECT_SENDER));
-    fonts->bold->DrawText(scene, l.xID, l.tableY - 36, headInfo, st->catConnected ? th->cyan : th->amber);
+    fonts->bold->DrawTextClipped(scene, l.xID, l.tableY - 36, l.tableW - 32, headInfo, st->catConnected ? th->cyan : th->amber);
 
     fonts->bold->DrawText(scene, l.xID, l.tableY, Loc(STR_COL_ID), th->muted);
     fonts->bold->DrawText(scene, l.xCAT, l.tableY, Loc(STR_COL_CAT), th->muted);
@@ -351,7 +389,7 @@ static void DrawCatalogTab(Scene2D* scene, const UiFonts* fonts, const UiTheme* 
     fonts->bold->DrawText(scene, l.xSTATUS, l.tableY, Loc(STR_COL_STATUS), th->muted);
 
     if (st->catalogCount == 0) {
-        scene->DrawRectangle(l.tableX, l.tableY + 42, l.tableW, 120, th->rowBg);
+        DrawFacetedBox(scene, l.tableX, l.tableY + 42, l.tableW, 120, th->rowBg, false, th->accent);
         fonts->bold->DrawText(scene, l.tableX + 60, l.tableY + 88,
                               st->catConnected ? (st->catFetching ? Loc(STR_LOADING) : Loc(STR_WAITING_PACKAGES)) : Loc(STR_CONNECT_SENDER),
                               th->muted);
@@ -361,8 +399,7 @@ static void DrawCatalogTab(Scene2D* scene, const UiFonts* fonts, const UiTheme* 
         int vis = i - st->scrollOffsets[2];
         int rowY = l.tableY + 38 + vis * (l.rowH + l.rowGap);
         bool sel = (i == st->selectedRows[2]);
-        if (sel) scene->DrawRectangle(l.tableX - 3, rowY - 3, l.tableW + 6, l.rowH + 6, th->accent);
-        scene->DrawRectangle(l.tableX, rowY, l.tableW, l.rowH, sel ? th->rowSel : th->rowBg);
+        DrawFacetedBox(scene, l.tableX, rowY, l.tableW, l.rowH, sel ? th->rowSel : th->rowBg, sel, th->accent);
 
         char idStr[16];
         snprintf(idStr, sizeof(idStr), "#%d", i + 1);
@@ -370,13 +407,16 @@ static void DrawCatalogTab(Scene2D* scene, const UiFonts* fonts, const UiTheme* 
         UiRenderer_FormatSizeCompact(st->catalogItems[i].size, szStr, sizeof(szStr));
 
         fonts->regular->DrawText(scene, l.xID, rowY + 32, idStr, th->text);
-        fonts->regular->DrawText(scene, l.xCAT, rowY + 32, LocCategory(st->catalogItems[i].category), th->cyan);
+        fonts->regular->DrawTextClipped(scene, l.xCAT, rowY + 32, l.xTITLE - l.xCAT - 12, LocCategory(st->catalogItems[i].category), th->cyan);
         fonts->regular->DrawTextClipped(scene, l.xTITLE, rowY + 32, l.xTITLEID - l.xTITLE - 20, st->catalogItems[i].title, th->text);
         fonts->regular->DrawText(scene, l.xTITLEID, rowY + 32, st->catalogItems[i].titleId, th->muted);
         fonts->regular->DrawText(scene, l.xSIZE, rowY + 32, szStr, th->text);
-        fonts->bold->DrawTextClipped(scene, l.xSTATUS, rowY + 32, (l.tableX + l.tableW - 16) - l.xSTATUS,
-                                     sel ? Loc(STR_ACTION_QUEUE) : Loc(STR_STATUS_REMOTE),
-                                     sel ? th->success : th->muted);
+        int pillW = (l.tableX + l.tableW - 20) - l.xSTATUS;
+        if (sel) {
+            DrawJewelPill(scene, fonts->small, l.xSTATUS, rowY + 24, pillW, 38, Color(124, 58, 237, 255), Loc(STR_ACTION_QUEUE));
+        } else {
+            fonts->bold->DrawTextClipped(scene, l.xSTATUS, rowY + 32, pillW, Loc(STR_STATUS_REMOTE), th->muted);
+        }
     }
 }
 
@@ -387,16 +427,16 @@ static void DrawOverlaysAndFooter(
     const UiRenderState* st,
     std::map<int, PNG*>& iconCache)
 {
-    // Bottom control hint bar
+    // Bottom control hint bar with subtle top bevel
     scene->DrawRectangle(0, FRAME_HEIGHT - 56, FRAME_WIDTH, 56, th->header);
-    fonts->small->DrawText(scene, 48, FRAME_HEIGHT - 36, Loc(STR_CONTROLS_HINT), th->muted);
+    scene->DrawRectangle(0, FRAME_HEIGHT - 56, FRAME_WIDTH, 1, Color(218, 206, 255, 77));
+    fonts->small->DrawTextClipped(scene, 48, FRAME_HEIGHT - 38, FRAME_WIDTH - 96, Loc(STR_CONTROLS_HINT), th->muted);
 
     if (st->showMenu) {
-        scene->DrawRectangle(0, 0, FRAME_WIDTH, FRAME_HEIGHT, Color(0, 0, 0, 165));
+        scene->DrawRectangle(0, 0, FRAME_WIDTH, FRAME_HEIGHT, Color(0, 0, 0, 175));
         int mx = 640, my = 290, mw = 640, mh = 448;
-        scene->DrawRectangle(mx - 2, my - 2, mw + 4, mh + 4, th->accent);
-        scene->DrawRectangle(mx, my, mw, mh, th->header);
-        fonts->bold->DrawText(scene, mx + 36, my + 24, Loc(STR_MENU_MANAGE), th->cyan);
+        DrawFacetedBox(scene, mx, my, mw, mh, th->header, true, th->accent);
+        fonts->bold->DrawTextClipped(scene, mx + 36, my + 24, mw - 72, Loc(STR_MENU_MANAGE), th->cyan);
 
         const char* opts[5] = {
             Loc(STR_MENU_PAUSE_RESUME),
@@ -407,14 +447,21 @@ static void DrawOverlaysAndFooter(
         };
         for (int m = 0; m < st->menuCount && m < 5; m++) {
             int oy = my + 78 + m * 68;
-            scene->DrawRectangle(mx + 32, oy, mw - 64, 56, st->menuOption == m ? th->accent : th->rowBg);
-            fonts->regular->DrawTextClipped(scene, mx + 56, oy + 16, mw - 108, opts[m], th->text);
+            bool isSel = (st->menuOption == m);
+            if (isSel) {
+                DrawJewelPill(scene, fonts->bold, mx + 32, oy, mw - 64, 56, Color(124, 58, 237, 255), opts[m]);
+            } else {
+                DrawFacetedBox(scene, mx + 32, oy, mw - 64, 56, th->rowBg, false, th->accent);
+                fonts->regular->DrawTextClipped(scene, mx + 52, oy + 16, mw - 104, opts[m], th->text);
+            }
         }
     }
 
-    if (st->showFullscreenIcon && st->activeTab == 0 && st->selectedRows[0] < st->taskCount) {
+    if (st->showFullscreenIcon && st->activeTab == 0 && st->selectedRows[0] >= 0 && st->selectedRows[0] < st->taskCount) {
         scene->DrawRectangle(0, 0, FRAME_WIDTH, FRAME_HEIGHT, Color(0, 0, 0, 215));
-        PNG* ic = iconCache[st->tasks[st->selectedRows[0]].taskId];
+        int selTid = st->tasks[st->selectedRows[0]].taskId;
+        auto icIt = iconCache.find(selTid);
+        PNG* ic = (icIt != iconCache.end()) ? icIt->second : NULL;
         if (ic) ic->Draw(scene, (FRAME_WIDTH - 512) / 2, (FRAME_HEIGHT - 512) / 2 - 20, 512, 512);
         else fonts->bold->DrawText(scene, 820, 520, Loc(STR_NO_ICON), th->muted);
         fonts->small->DrawText(scene, 740, 820, Loc(STR_HELP_CLOSE), th->muted);

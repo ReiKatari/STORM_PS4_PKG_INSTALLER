@@ -17,10 +17,10 @@ static const char* s_langCodes[LANG_COUNT] = {
 static const char* s_translations[LANG_COUNT][STR_COUNT] = {
     // 0: Deutsch
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "ONLINE", "OFFLINE", "ABGESCHLOSSEN", "HERUNTERLADEN", "INSTALLATION",
         "WARTESCHLANGE", "VORBEREITUNG", "FEHLER",
-        "ID", "KAT", "SYMBOL", "TITEL", "TITLE ID", "GRÖSSE", "STATUS", "FORTSCHRITT",
+        "ID", "TYP", "SYMBOL", "TITEL", "TITLE ID", "GRÖSSE", "STATUS", "FORTSCHRITT",
         "SPIEL", "UPDATE", "DLC", "DESIGN",
         "Aufgabe verwalten", "Aufgabe löschen / abbrechen", "Zurück (Kreis)",
         "X - auswählen", "Beliebige Taste zum Schließen", "△ Sprache ändern",
@@ -31,38 +31,38 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - Tabs  |  L1/R1 - Seite  |  X - Aktion  |  □ - Cover/Aktualisieren  |  △ - Sprache",
         "Warteschlange", "USB PKGs", "PC-Katalog",
         "Pause / Fortsetzen", "Stoppen", "Entfernen", "Fertige leeren", "Installieren",
-        "APU Temp", "Keine USB PKGs gefunden", "SENDER am PC verbinden",
+        "APU", "Keine USB PKGs gefunden", "SENDER am PC verbinden",
         "PAUSIERT", "GESTOPPT", "X - INSTALLIEREN", "X - WARTESCHLANGE",
         "AUF USB", "AUF PC", "Lade PC-Katalog...", "Wird geladen...", "Durchsuche USB...",
-        "FW", "KB", "MB", "GB", "Fehler"
+        "Firmware", "KB", "MB", "GB", "Fehler"
     },
     // 1: English
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "ONLINE", "OFFLINE", "COMPLETED", "DOWNLOADING", "INSTALLING",
         "PENDING", "PREPARING", "ERROR",
-        "ID", "CAT", "ICON", "TITLE", "TITLE ID", "SIZE", "STATUS", "PROGRESS",
+        "ID", "TYPE", "ICON", "TITLE", "TITLE ID", "SIZE", "STATUS", "PROGRESS",
         "GAME", "UPDATE", "DLC", "THEME",
         "Manage task", "Delete / cancel task", "Back (Circle)",
         "X - select", "Press any button to close", "△ Change language",
         "No icon available", "Task stopped", "Task removed from list",
-        "No BG", "System ready", "Waiting for packages...", "English",
+        "No background", "System ready", "Waiting for packages...", "English",
         "Storage", "free of", "Not enough free disk space!", "Low space",
         "Model", "UDP beacon: 12814",
         "L2/R2 - tabs  |  L1/R1 - page  |  X - action  |  □ - cover/refresh  |  △ - language",
         "Queue", "USB PKGs", "PC Catalog",
         "Pause / Resume", "Stop", "Remove", "Clear finished", "Install",
-        "APU Temp", "No USB PKGs found", "Connect SENDER on PC",
+        "APU", "No USB PKGs found", "Connect SENDER on PC",
         "PAUSED", "STOPPED", "X - INSTALL", "X - QUEUE",
         "ON USB", "ON PC", "Loading PC catalog...", "Loading...", "Scanning USB...",
-        "FW", "KB", "MB", "GB", "err"
+        "Firmware", "KB", "MB", "GB", "Error"
     },
     // 2: Español
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "EN LÍNEA", "SIN CONEXIÓN", "COMPLETADO", "DESCARGANDO", "INSTALANDO",
         "EN COLA", "PREPARANDO", "ERROR",
-        "ID", "CAT", "ICONO", "TÍTULO", "TITLE ID", "TAMAÑO", "ESTADO", "PROGRESO",
+        "ID", "TIPO", "ICONO", "TÍTULO", "TITLE ID", "TAMAÑO", "ESTADO", "PROGRESO",
         "JUEGO", "PARCHE", "DLC", "TEMA",
         "Gestionar tarea", "Eliminar / cancelar tarea", "Volver (Círculo)",
         "X - elegir", "Pulsa cualquier botón para cerrar", "△ Cambiar idioma",
@@ -73,18 +73,18 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - pestañas  |  L1/R1 - página  |  X - acción  |  □ - portada/actualizar  |  △ - idioma",
         "Cola", "USB PKG", "Catálogo PC",
         "Pausar / Reanudar", "Detener", "Eliminar", "Limpiar completados", "Instalar",
-        "Temp. APU", "No se encontraron USB PKG", "Conecta SENDER en PC",
+        "APU", "No se encontraron USB PKG", "Conecta SENDER en PC",
         "PAUSADO", "DETENIDO", "X - INSTALAR", "X - A COLA",
         "EN USB", "EN PC", "Cargando catálogo PC...", "Cargando...", "Escaneando USB...",
-        "FW", "KB", "MB", "GB", "err"
+        "Firmware", "KB", "MB", "GB", "Error"
     },
     // 3: Français
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "EN LIGNE", "HORS LIGNE", "TERMINÉ", "TÉLÉCHARGEMENT", "INSTALLATION",
         "EN ATTENTE", "PRÉPARATION", "ERREUR",
-        "ID", "CAT", "ICÔNE", "TITRE", "TITLE ID", "TAILLE", "STATUT", "PROGRESSION",
-        "JEU", "MAJ", "DLC", "THÈME",
+        "ID", "TYPE", "ICÔNE", "TITRE", "TITLE ID", "TAILLE", "STATUT", "PROGRESSION",
+        "JEU", "MISE À JOUR", "DLC", "THÈME",
         "Gérer la tâche", "Supprimer / annuler la tâche", "Retour (Cercle)",
         "X - choisir", "Appuyez sur une touche pour fermer", "△ Changer de langue",
         "Aucune icône disponible", "Tâche arrêtée", "Tâche supprimée de la liste",
@@ -94,17 +94,17 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - onglets  |  L1/R1 - page  |  X - action  |  □ - jaquette/actualiser  |  △ - langue",
         "File", "PKG USB", "Catalogue PC",
         "Pause / Reprendre", "Arrêter", "Supprimer", "Effacer terminés", "Installer",
-        "Temp APU", "Aucun PKG USB trouvé", "Connectez SENDER sur PC",
+        "APU", "Aucun PKG USB trouvé", "Connectez SENDER sur PC",
         "EN PAUSE", "ARRÊTÉ", "X - INSTALLER", "X - FILE",
         "SUR USB", "SUR PC", "Chargement du catalogue PC...", "Chargement...", "Analyse USB...",
-        "FW", "Ko", "Mo", "Go", "err"
+        "Firmware", "Ko", "Mo", "Go", "Erreur"
     },
     // 4: Italiano
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "ONLINE", "OFFLINE", "COMPLETATO", "SCARICAMENTO", "INSTALLAZIONE",
         "IN CODA", "PREPARAZIONE", "ERRORE",
-        "ID", "CAT", "ICONA", "TITOLO", "TITLE ID", "DIM.", "STATO", "AVANZAM.",
+        "ID", "TIPO", "ICONA", "TITOLO", "TITLE ID", "DIMENSIONE", "STATO", "PROGRESSO",
         "GIOCO", "PATCH", "DLC", "TEMA",
         "Gestisci attività", "Elimina / annulla attività", "Indietro (Cerchio)",
         "X - seleziona", "Premi un pulsante per chiudere", "△ Cambia lingua",
@@ -115,18 +115,18 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - schede  |  L1/R1 - pagina  |  X - azione  |  □ - cover/aggiorna  |  △ - lingua",
         "Coda", "PKG USB", "Catalogo PC",
         "Pausa / Riprendi", "Ferma", "Rimuovi", "Pulisci completati", "Installa",
-        "Temp. APU", "Nessun PKG USB trovato", "Collega SENDER sul PC",
+        "APU", "Nessun PKG USB trovato", "Collega SENDER sul PC",
         "IN PAUSA", "FERMATO", "X - INSTALLA", "X - IN CODA",
         "SU USB", "SU PC", "Caricamento catalogo PC...", "Caricamento...", "Scansione USB...",
-        "FW", "KB", "MB", "GB", "err"
+        "Firmware", "KB", "MB", "GB", "Errore"
     },
     // 5: Português (Brasil)
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "ONLINE", "OFFLINE", "CONCLUÍDO", "BAIXANDO", "INSTALANDO",
         "NA FILA", "PREPARANDO", "ERRO",
-        "ID", "CAT", "ÍCONE", "TÍTULO", "TITLE ID", "TAMANHO", "STATUS", "PROGRESSO",
-        "JOGO", "ATUALIZ.", "DLC", "TEMA",
+        "ID", "TIPO", "ÍCONE", "TÍTULO", "TITLE ID", "TAMANHO", "STATUS", "PROGRESSO",
+        "JOGO", "ATUALIZAÇÃO", "DLC", "TEMA",
         "Gerenciar tarefa", "Remover / cancelar tarefa", "Voltar (Círculo)",
         "X - selecionar", "Pressione qualquer botão para fechar", "△ Mudar idioma",
         "Sem ícone disponível", "Tarefa parada", "Tarefa removida da lista",
@@ -136,14 +136,14 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - abas  |  L1/R1 - página  |  X - ação  |  □ - capa/atualizar  |  △ - idioma",
         "Fila", "PKG USB", "Catálogo PC",
         "Pausar / Retomar", "Parar", "Remover", "Limpar concluídos", "Instalar",
-        "Temp. APU", "Nenhum PKG USB encontrado", "Conecte o SENDER no PC",
+        "APU", "Nenhum PKG USB encontrado", "Conecte o SENDER no PC",
         "PAUSADO", "PARADO", "X - INSTALAR", "X - NA FILA",
         "NO USB", "NO PC", "Carregando catálogo PC...", "Carregando...", "Verificando USB...",
-        "FW", "KB", "MB", "GB", "erro"
+        "Firmware", "KB", "MB", "GB", "Erro"
     },
     // 6: Tiếng Việt
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "TRỰC TUYẾN", "NGOẠI TUYẾN", "HOÀN TẤT", "ĐANG TẢI", "ĐANG CÀI",
         "CHỜ XỬ LÝ", "CHUẨN BỊ", "LỖI",
         "ID", "LOẠI", "BIỂU TƯỢNG", "TÊN", "TITLE ID", "CỠ", "TRẠNG THÁI", "TIẾN ĐỘ",
@@ -157,14 +157,14 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - tab  |  L1/R1 - trang  |  X - chọn  |  □ - ảnh/làm mới  |  △ - ngôn ngữ",
         "Hàng đợi", "PKG USB", "Danh mục PC",
         "Tạm dừng / Tiếp tục", "Dừng", "Xóa", "Dọn mục xong", "Cài đặt",
-        "Nhiệt APU", "Không thấy PKG trên USB", "Kết nối SENDER trên PC",
+        "APU", "Không thấy PKG trên USB", "Kết nối SENDER trên PC",
         "TẠM DỪNG", "ĐÃ DỪNG", "X - CÀI ĐẶT", "X - VÀO HÀNG",
         "TRÊN USB", "TRÊN PC", "Đang tải danh mục PC...", "Đang tải...", "Đang quét USB...",
-        "FW", "KB", "MB", "GB", "lỗi"
+        "Firmware", "KB", "MB", "GB", "Lỗi"
     },
     // 7: Беларуская
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "У СЕТЦЫ", "АФЛАЙН", "ЗАВЕРШАНА", "СПАМПОЎКА", "УСТАЛЁЎКА",
         "У ЧАРЗЕ", "ПАДРЫХТОЎКА", "ПАМЫЛКА",
         "ID", "ТЫП", "ІКОНКА", "НАЗВА", "TITLE ID", "ПАМЕР", "СТАТУС", "ПРАГРЭС",
@@ -178,14 +178,14 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - укладкі  |  L1/R1 - старонка  |  X - дзеянне  |  □ - вокладка/абнавіць  |  △ - мова",
         "Чарга", "USB PKG", "Каталог ПК",
         "Паўза / Працягнуць", "Спыніць", "Выдаліць", "Ачысціць завершаныя", "Усталяваць",
-        "Тэмп. APU", "USB PKG не знойдзены", "Падключыце SENDER на ПК",
+        "APU", "USB PKG не знойдзены", "Падключыце SENDER на ПК",
         "ПАЎЗА", "СПЫНЕНА", "X - УСТАЛЯВАЦЬ", "X - У ЧАРГУ",
         "НА USB", "НА ПК", "Загрузка каталога ПК...", "Загрузка...", "Сканаванне USB...",
-        "ПЗ", "КБ", "МБ", "ГБ", "памылка"
+        "Прашыўка", "КБ", "МБ", "ГБ", "Памылка"
     },
     // 8: Русский
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "В СЕТИ", "ОФФЛАЙН", "ЗАВЕРШЕНО", "СКАЧИВАНИЕ", "УСТАНОВКА",
         "В ОЧЕРЕДИ", "ПОДГОТОВКА", "ОШИБКА",
         "ID", "ТИП", "ИКОНКА", "НАЗВАНИЕ", "TITLE ID", "РАЗМЕР", "СТАТУС", "ПРОГРЕСС",
@@ -199,14 +199,14 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - вкладки  |  L1/R1 - страница  |  X - действие  |  □ - обложка/обновить  |  △ - язык",
         "Очередь", "USB PKG", "Каталог ПК",
         "Пауза / Продолжить", "Остановить", "Удалить", "Очистить завершенные", "Установить",
-        "Темп. APU", "USB PKG не найдены", "Подключите SENDER на ПК",
+        "APU", "USB PKG не найдены", "Подключите SENDER на ПК",
         "ПАУЗА", "ОСТАНОВЛЕНО", "X - УСТАНОВИТЬ", "X - В ОЧЕРЕДЬ",
         "НА USB", "НА ПК", "Загрузка каталога ПК...", "Загрузка...", "Сканирование USB...",
-        "ПО", "КБ", "МБ", "ГБ", "ошибка"
+        "Прошивка", "КБ", "МБ", "ГБ", "Ошибка"
     },
     // 9: Українська
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "У МЕРЕЖІ", "ОФЛАЙН", "ЗАВЕРШЕНО", "ЗАВАНТАЖЕННЯ", "ВСТАНОВЛЕННЯ",
         "У ЧЕРЗІ", "ПІДГОТОВКА", "ПОМИЛКА",
         "ID", "ТИП", "ІКОНКА", "НАЗВА", "TITLE ID", "РОЗМІР", "СТАТУС", "ПРОГРЕС",
@@ -220,14 +220,14 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - вкладки  |  L1/R1 - сторінка  |  X - дія  |  □ - обкладинка/оновити  |  △ - мова",
         "Черга", "USB PKG", "Каталог ПК",
         "Пауза / Продовжити", "Зупинити", "Видалити", "Очистити завершені", "Встановити",
-        "Темп. APU", "USB PKG не знайдено", "Підключіть SENDER на ПК",
+        "APU", "USB PKG не знайдено", "Підключіть SENDER на ПК",
         "ПАУЗА", "ЗУПИНЕНО", "X - ВСТАНОВИТИ", "X - У ЧЕРГУ",
         "НА USB", "НА ПК", "Завантаження каталогу ПК...", "Завантаження...", "Сканування USB...",
-        "ПЗ", "КБ", "МБ", "ГБ", "помилка"
+        "Прошивка", "КБ", "МБ", "ГБ", "Помилка"
     },
     // 10: اردو
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "آن لائن", "آف لائن", "مکمل", "ڈاؤن لوڈ", "انسٹالیشن",
         "قطار میں", "تیاری", "خرابی",
         "ID", "قسم", "آئیکن", "نام", "TITLE ID", "سائز", "حالت", "پیشرفت",
@@ -241,14 +241,14 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - ٹیبز  |  L1/R1 - صفحہ  |  X - عمل  |  □ - کور/ریفریش  |  △ - زبان",
         "قطار", "USB PKG", "PC کیٹلاگ",
         "توقف / جاری", "روکیں", "حذف کریں", "مکمل صاف کریں", "انسٹال کریں",
-        "APU درجہ", "USB PKG نہیں ملا", "PC پر SENDER جوڑیں",
+        "APU", "USB PKG نہیں ملا", "PC پر SENDER جوڑیں",
         "رکا ہوا", "بند", "X - انسٹال", "X - قطار",
         "USB پر", "PC پر", "PC کیٹلاگ لوڈ...", "لوڈ ہو رہا ہے...", "USB اسکین...",
-        "FW", "KB", "MB", "GB", "خرابی"
+        "فرم ویئر", "KB", "MB", "GB", "خرابی"
     },
     // 11: العربية
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "متصل", "غير متصل", "مكتمل", "تنزيل", "تثبيت",
         "قيد الانتظار", "تحضير", "خطأ",
         "ID", "النوع", "أيقونة", "العنوان", "TITLE ID", "الحجم", "الحالة", "التقدم",
@@ -262,14 +262,14 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - تبويبات  |  L1/R1 - صفحة  |  X - إجراء  |  □ - غلاف/تحديث  |  △ - لغة",
         "القائمة", "USB PKG", "كتالوج PC",
         "إيقاف مؤقت / استئناف", "إيقاف", "إزالة", "مسح المكتمل", "تثبيت",
-        "حرارة APU", "لم يتم العثور على USB PKG", "صل SENDER على PC",
+        "APU", "لم يتم العثور على USB PKG", "صل SENDER على PC",
         "متوقف مؤقتا", "متوقف", "X - تثبيت", "X - للقائمة",
         "على USB", "على PC", "جاري تحميل الكتالوج...", "جاري التحميل...", "فحص USB...",
-        "FW", "KB", "MB", "GB", "خطأ"
+        "النظام", "KB", "MB", "GB", "خطأ"
     },
     // 12: हिन्दी
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "ऑनलाइन", "ऑफ़लाइन", "पूर्ण", "डाउनलोड", "इंस्टॉल",
         "कतार में", "तैयारी", "त्रुटि",
         "ID", "श्रेणी", "आइकन", "शीर्षक", "TITLE ID", "आकार", "स्थिति", "प्रगति",
@@ -283,14 +283,14 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - टैब  |  L1/R1 - पेज  |  X - क्रिया  |  □ - कवर/रीफ़्रेश  |  △ - भाषा",
         "कतार", "USB PKG", "PC कैटलॉग",
         "रोकें / जारी रखें", "बंद करें", "हटाएं", "पूर्ण साफ करें", "इंस्टॉल करें",
-        "APU ताप", "कोई USB PKG नहीं मिला", "PC पर SENDER जोड़ें",
+        "APU", "कोई USB PKG नहीं मिला", "PC पर SENDER जोड़ें",
         "रुका हुआ", "बंद", "X - इंस्टॉल", "X - कतार",
         "USB पर", "PC पर", "PC कैटलॉग लोड...", "लोड हो रहा है...", "USB स्कैन...",
-        "FW", "KB", "MB", "GB", "त्रुटि"
+        "फ़र्मवेयर", "KB", "MB", "GB", "त्रुटि"
     },
     // 13: বাংলা
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "অনলাইন", "অফলাইন", "সম্পন্ন", "ডাউনলোড", "ইনস্টল",
         "অপেক্ষায়", "প্রস্তুতি", "ত্রুটি",
         "ID", "ধরন", "আইকন", "শিরোনাম", "TITLE ID", "আকার", "অবস্থা", "অগ্রগতি",
@@ -304,14 +304,14 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - ট্যাব  |  L1/R1 - পাতা  |  X - কাজ  |  □ - কভার/রিফ্রেশ  |  △ - ভাষা",
         "সারি", "USB PKG", "PC ক্যাটালগ",
         "বিরতি / চালু", "থামান", "সরান", "সম্পন্ন মুছুন", "ইনস্টল করুন",
-        "APU তাপ", "কোনো USB PKG পাওয়া যায়নি", "PC তে SENDER সংযুক্ত করুন",
+        "APU", "কোনো USB PKG পাওয়া যায়নি", "PC তে SENDER সংযুক্ত করুন",
         "বিরতিতে", "থামানো", "X - ইনস্টল", "X - সারিতে",
         "USB তে", "PC তে", "PC ক্যাটালগ লোড...", "লোড হচ্ছে...", "USB স্ক্যান...",
-        "FW", "KB", "MB", "GB", "ত্রুটি"
+        "ফার্মওয়্যার", "KB", "MB", "GB", "ত্রুটি"
     },
     // 14: 日本語
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "オンライン", "オフライン", "完了", "ダウンロード中", "インストール中",
         "待機中", "準備中", "エラー",
         "ID", "種別", "アイコン", "タイトル", "TITLE ID", "サイズ", "状態", "進行度",
@@ -325,14 +325,14 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - タブ  |  L1/R1 - ページ  |  X - 操作  |  □ - カバー/更新  |  △ - 言語",
         "キュー", "USB PKG", "PC カタログ",
         "一時停止 / 再開", "停止", "削除", "完了を削除", "インストール",
-        "APU 温度", "USB PKG が見つかりません", "PC で SENDER を接続してください",
+        "APU", "USB PKG が見つかりません", "PC で SENDER を接続してください",
         "一時停止", "停止", "X - インストール", "X - キュー追加",
         "USB 内", "PC 上", "PC カタログ読込中...", "読込中...", "USB スキャン中...",
-        "FW", "KB", "MB", "GB", "エラー"
+        "システム", "KB", "MB", "GB", "エラー"
     },
     // 15: 简体中文
     {
-        "STORM PS4 PKG INSTALLER 2.1.3",
+        "STORM PS4 PKG INSTALLER",
         "在线", "离线", "已完成", "下载中", "安装中",
         "排队中", "准备中", "错误",
         "序号", "类别", "图标", "标题", "TITLE ID", "大小", "状态", "进度",
@@ -346,7 +346,7 @@ static const char* s_translations[LANG_COUNT][STR_COUNT] = {
         "L2/R2 - 标签页  |  L1/R1 - 翻页  |  X - 操作  |  □ - 封面/刷新  |  △ - 语言",
         "队列", "USB PKG", "PC 目录",
         "暂停 / 继续", "停止", "移除", "清除已完成", "安装",
-        "APU 温度", "未找到 USB PKG", "请在 PC 上连接 SENDER",
+        "APU", "未找到 USB PKG", "请在 PC 上连接 SENDER",
         "已暂停", "已停止", "X - 安装", "X - 加入队列",
         "USB 本地", "PC 远程", "正在加载 PC 目录...", "加载中...", "正在扫描 USB...",
         "系统", "KB", "MB", "GB", "错误"

@@ -94,11 +94,12 @@ public:
     stbtt_fontinfo info;
     uint8_t* ttf_buffer;
     bool is_allocated;
+    bool is_bold;
     float scale;
     int pixelHeight;
 
-    Font(const char* path, int pixelHeight);
-    Font(const uint8_t* buffer, size_t size, int pixelHeight);
+    Font(const char* path, int pixelHeight, bool bold = false);
+    Font(const uint8_t* buffer, size_t size, int pixelHeight, bool bold = false);
     ~Font();
 
     int DrawText(Scene2D* scene, int x, int y, const char* text, Color color);

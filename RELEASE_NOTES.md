@@ -1,4 +1,4 @@
-> **Релиз 2.1.3** - *Укрепление стабильности, потокобезопасности и графического конвейера OpenOrbis C++ по итогам аудита инженерного консилиума: расширение интерфейса с 6 до всех 16 языков экосистемы STORM SOFT, системный Unicode/CJK-фолбэк шрифтов PS4, потокобезопасная инициализация `libjbc`, `ThreadHelper`, `HttpHelper` и сериализация `sceAppInstUtil`, защита JSON-буферов от переполнения, проверка свободного места перед локальной установкой, отключение wildcard CORS и ужесточение HTTP-методов, точный альфа-блендинг и укрепленный CI с кэшем toolchain и `SHA256SUMS.txt`.*
+> **Релиз 2.1.4** - *Переход нативного 1080p 60 FPS интерфейса PlayStation 4 на утвержденный дизайн STORM HYPER VELVET 2.0.0 и устранение критических дефектов по итогам полного аудита совета STORM TEAM v7.0: мьютекс-сериализация `InstallLocalPkg`, полная очистка видеопамяти и проверка `sceVideoOutRegisterBuffers`, резервирование закрывающих скобок JSON, удаление wildcard CORS и строгий JSON-парсер, тонкая 1px огранка панелей, гармоничные плашки статусов с белым текстом `#ffffff`, жирные заголовки и удаление сокращений во всех 16 локализациях.*
 
 ---
 
@@ -7,9 +7,10 @@
 
 ### Wichtige Änderungen und Verbesserungen
 
-- **Thread-Sicherheit und Stabilität**: Mutex-geschützte `libjbc`-Initialisierung mit Rollback bei `sceKernelDlsym`-Fehlern, Mutex-Schutz für `ThreadHelper`-Tabellen und `HttpHelper`-Pool, Serialisierung von `sceAppInstUtil` sowie sauberes Abwarten laufender USB-/Katalog-Jobs vor dem Beenden.
-- **Speicher- und API-Härtung**: Sicheres `AppendSnprintf` in allen JSON-Antworten (`Installer.cpp`, `WebServer.cpp`), `SystemInfo_CheckHasEnoughSpace` Fail-Closed-Prüfung ohne falsches `true` bei `statvfs`-Fehlern, 256-MB-Limit für HTTP-Downloads, Entfernung von Wildcard-CORS (`*`) und striktes `POST` für `/api/install` und `/install/jobs`.
-- **Grafik, Schriftarten und CI**: Exaktes Integer-Alpha-Blending, verzögerter PS4-System-CJK-Fallback neben `Century Gothic`, behobener `iconCache`-Null-Eintrag sowie Least-Privilege-GitHub-Actions mit OpenOrbis-Cache, `libssl1.1`-SHA-256-Prüfung, Versions-Tag-Abgleich und `SHA256SUMS.txt`.
+- **STORM HYPER VELVET 2.0.0 auf PS4 (1080p 60 FPS)**: Native MIDNIGHT-Farbpalette mit feinen 1px-Facettenrahmen (`DrawFacetedBox`), harmonisierten Status-Pills mit weißem Text (`#ffffff`, Kontrast >= 4.5:1), fetter Typografie für Kopfzeilen und Spalten sowie vergrößerter 18px-TV-Schrift und sauberem Text-Clipping.
+- **Stabilität und Thread-Sicherheit**: Mutex-Schutz (`s_appInstUtilMutex`) in `InstallLocalPkg`, geprüfte Dateigrößen/Lesevorgänge in `Font::Font`, Fehlerprüfung bei `sceVideoOutRegisterBuffers` und vollständige Freigabe von Direct-Memory/Equeue in `~Scene2D`.
+- **HTTP- und JSON-Härtung**: Entfernung von Wildcard-CORS (`*`), Hinzufügen von `X-Content-Type-Options: nosniff`, sicheres Reservieren schließender JSON-Klammern, striktes `ExtractJsonBool` sowie `\uXXXX`-Dekodierung in `ExtractJsonString`.
+- **16-Sprachen-Qualität**: Entfernung hartkodierter Versionsnummern und Abkürzungen (`KAT`, `CAT`, `DIM.`, `FW`, `err`, `No BG`) in allen 16 Sprachen sowie Bounds-Guard in der Vollbild-Icon-Ansicht.
 
 </details>
 
@@ -18,9 +19,10 @@
 
 ### Key changes and improvements
 
-- **Thread safety and clean lifecycle**: Added mutex-guarded `libjbc` initialization with module unload on `sceKernelDlsym` failure, mutex protection for `ThreadHelper` slot tables and `HttpHelper` pool access, serialization of `sceAppInstUtil` calls, removal of duplicate `libjbc.prx` loading, and active background job draining before shutdown in `minimal_main.cpp`.
-- **Memory, storage, and HTTP API hardening**: Replaced unsafe `pos += snprintf` chains with bounds-checked `AppendSnprintf` across `Installer.cpp` and `WebServer.cpp`; fixed `SystemInfo_CheckHasEnoughSpace` to fail closed on `statvfs` error and wired pre-flight space checks before local fallback; capped `HttpHelper_DownloadFile` at 256 MB; removed wildcard `Access-Control-Allow-Origin: *` and enforced `POST` on `/api/install` and `/install/jobs`.
-- **Graphics, CJK typography, and CI**: Fixed exact integer alpha blending in `Graphics.cpp`, added lazy PS4 system CJK fallback font loading alongside `Century Gothic`, fixed `iconCache` null-insertion in `UiRenderer.cpp`, and hardened `.github/workflows/build.yml` with least-privilege permissions, verified HTTPS `libssl1.1` SHA-256, OpenOrbis toolchain caching, Makefile-to-tag version parity, and `SHA256SUMS.txt`.
+- **STORM HYPER VELVET 2.0.0 native PS4 UI (1080p 60 FPS)**: Updated MIDNIGHT palette tokens, added thin 1px directional faceted bevels (`DrawFacetedBox`) on tabs, rows, cards, and modals, harmonized jewel status/action pills strictly using `#ffffff` text (`>= 4.5:1`), added crisp faux-bold synthesis for header and column labels, bumped small TV typography to 18px, and clipped header telemetry lines to prevent overlap.
+- **C++ runtime and graphics reliability**: Serialized `sceAppInstUtilAppInstallPkg` in `InstallLocalPkg` under `s_appInstUtilMutex` to prevent USB vs HTTP fallback races; added `ftell`/`fread` validation in `Font::Font(path, ...)`; checked `sceVideoOutRegisterBuffers` return status and added full resource cleanup (`sceKernelDeleteEqueue`, `sceVideoOutClose`, `sceKernelMunmap`, `sceKernelReleaseDirectMemory`) in `~Scene2D`.
+- **HTTP API and JSON hardening**: Removed wildcard `Access-Control-Allow-Origin: *` and added `X-Content-Type-Options: nosniff`; reserved closing-brace headroom across all JSON array builders (`BuildAppDetailsJson`, `BuildSavesListJson`, `BuildVolumesJsonArray`, `HandleListTasks`, `/apps/list`); tightened `ExtractJsonBool` to require quoted keys and added `\uXXXX` escape decoding to `ExtractJsonString`.
+- **16-language localization and safety**: Removed hardcoded version strings from `STR_APP_TITLE`, expanded remaining abbreviations across all 16 locales, localized the APU temperature header label, and fixed the fullscreen icon bounds check (`selectedRows[0] >= 0`) without null-inserting into `iconCache`.
 
 </details>
 
@@ -29,9 +31,10 @@
 
 ### Cambios clave y mejoras
 
-- **Seguridad de hilos y ciclo de vida**: Inicialización protegida por mutex en `libjbc`, tablas de `ThreadHelper`, pool de `HttpHelper` y serialización de `sceAppInstUtil`, con espera limpia de tareas USB/catálogo al cerrar.
-- **Endurecimiento de memoria, espacio y API HTTP**: `AppendSnprintf` seguro en respuestas JSON, comprobación estricta de espacio en `SystemInfo_CheckHasEnoughSpace`, límite de 256 MB en descargas HTTP, eliminación de CORS `*` y método `POST` obligatorio en `/api/install` y `/install/jobs`.
-- **Gráficos, fuentes CJK y CI**: Mezcla alfa entera exacta, carga bajo demanda de fuente CJK del sistema PS4 junto a `Century Gothic`, corrección de `iconCache` y flujo GitHub Actions con permisos mínimos, SHA-256 de `libssl1.1`, caché OpenOrbis y `SHA256SUMS.txt`.
+- **Interfaz nativa PS4 STORM HYPER VELVET 2.0.0**: Paleta MIDNIGHT actualizada, biseles finos de 1px (`DrawFacetedBox`), insignias de estado con texto `#ffffff`, encabezados en negrita y fuente TV ampliada a 18px con recorte seguro.
+- **Estabilidad y memoria C++**: Protección mutex en `InstallLocalPkg`, validación de `ftell`/`fread` en `Font::Font`, comprobación de `sceVideoOutRegisterBuffers` y liberación completa de memoria directa en `~Scene2D`.
+- **API HTTP y JSON**: Eliminación de CORS `*`, reserva de cierre JSON en listas largas, `ExtractJsonBool` estricto y decodificación `\uXXXX`.
+- **16 idiomas**: Eliminación de versiones fijas y abreviaturas en los 16 idiomas y verificación segura de `iconCache`.
 
 </details>
 
@@ -40,9 +43,10 @@
 
 ### Changements clés et améliorations
 
-- **Sécurité multithread et arrêt propre**: Initialisation protégée par mutex dans `libjbc`, `ThreadHelper` et `HttpHelper`, sérialisation de `sceAppInstUtil`, suppression du double chargement `libjbc.prx` et attente propre des tâches USB/catalogue avant la sortie.
-- **Sécurisation mémoire, stockage et API HTTP**: Remplacement par `AppendSnprintf` borné pour tous les JSON, vérification d'espace sécurisée dans `SystemInfo_CheckHasEnoughSpace`, plafond de 256 Mo pour `HttpHelper_DownloadFile`, suppression du CORS `*` et `POST` strict sur `/api/install` et `/install/jobs`.
-- **Graphismes, polices CJK et CI**: Fusion alpha entière exacte, police de secours CJK système PS4 à côté de `Century Gothic`, correction de `iconCache` et CI GitHub Actions durci avec permissions minimales, SHA-256 `libssl1.1`, cache OpenOrbis et `SHA256SUMS.txt`.
+- **Interface PS4 STORM HYPER VELVET 2.0.0**: Palette MIDNIGHT canonique, biseaux fins de 1px (`DrawFacetedBox`), pastilles de statut harmonisées avec texte `#ffffff`, en-têtes en gras et police TV 18px avec découpe propre.
+- **Stabilité C++ et vidéo**: Sérialisation mutex dans `InstallLocalPkg`, validation `ftell`/`fread` dans `Font::Font`, contrôle de `sceVideoOutRegisterBuffers` et libération complète dans `~Scene2D`.
+- **Durcissement HTTP et JSON**: Suppression du CORS `*`, marge réservée pour les accolades fermantes JSON, `ExtractJsonBool` strict et décodage `\uXXXX`.
+- **16 langues**: Suppression des versions codées en dur et des abréviations sur les 16 langues, plus contrôle de bornes sur l'aperçu d'icône.
 
 </details>
 
@@ -51,9 +55,10 @@
 
 ### Modifiche principali e miglioramenti
 
-- **Thread-safety e chiusura pulita**: Inizializzazione protetta da mutex per `libjbc`, `ThreadHelper` e `HttpHelper`, serializzazione di `sceAppInstUtil`, rimozione del doppio caricamento di `libjbc.prx` e attesa dei job USB/catalogo prima dell'uscita.
-- **Protezione memoria, spazio e API HTTP**: `AppendSnprintf` sicuro in tutte le risposte JSON, verifica spazio fail-closed in `SystemInfo_CheckHasEnoughSpace`, limite 256 MB per i download HTTP, rimozione CORS `*` e `POST` obbligatorio su `/api/install` e `/install/jobs`.
-- **Grafica, font CJK e CI**: Alpha blending intero esatto, caricamento fallback CJK di sistema PS4 accanto a `Century Gothic`, fix `iconCache` e workflow CI con permessi minimi, SHA-256 `libssl1.1`, cache OpenOrbis e `SHA256SUMS.txt`.
+- **UI nativa PS4 STORM HYPER VELVET 2.0.0**: Palette MIDNIGHT aggiornata, bordi sfaccettati sottili da 1px (`DrawFacetedBox`), badge di stato con testo `#ffffff`, intestazioni in grassetto e testo TV portato a 18px.
+- **Stabilità C++ e grafica**: Mutex su `InstallLocalPkg`, controlli `ftell`/`fread` in `Font::Font`, verifica `sceVideoOutRegisterBuffers` e rilascio completo in `~Scene2D`.
+- **Sicurezza HTTP e JSON**: Rimozione CORS `*`, riserva chiusura JSON per liste grandi, `ExtractJsonBool` rigoroso e decodifica `\uXXXX`.
+- **16 lingue**: Rimozione di versioni fisse e abbreviazioni (`CAT`, `DIM.`, `AVANZAM.`) in tutte le 16 lingue e fix di sicurezza `iconCache`.
 
 </details>
 
@@ -62,9 +67,10 @@
 
 ### Principais alterações e melhorias
 
-- **Segurança de threads e encerramento limpo**: Proteção por mutex em `libjbc`, `ThreadHelper` e `HttpHelper`, serialização de `sceAppInstUtil`, remoção de carga duplicada de `libjbc.prx` e espera de jobs USB/catálogo antes de encerrar.
-- **Segurança de memória, espaço e API HTTP**: `AppendSnprintf` seguro em respostas JSON, checagem fail-closed em `SystemInfo_CheckHasEnoughSpace`, limite de 256 MB em downloads HTTP, remoção de CORS `*` e `POST` estrito em `/api/install` e `/install/jobs`.
-- **Gráficos, fontes CJK e CI**: Alpha blending inteiro exato, fonte CJK de fallback do sistema PS4 junto a `Century Gothic`, correção de `iconCache` e CI com permissões mínimas, SHA-256 de `libssl1.1`, cache OpenOrbis e `SHA256SUMS.txt`.
+- **Interface nativa PS4 STORM HYPER VELVET 2.0.0**: Paleta MIDNIGHT atualizada, bordas finas de 1px (`DrawFacetedBox`), selos de status com texto `#ffffff`, cabeçalhos em negrito e fonte TV de 18px.
+- **Estabilidade C++ e vídeo**: Proteção mutex em `InstallLocalPkg`, validação `ftell`/`fread` em `Font::Font`, verificação de `sceVideoOutRegisterBuffers` e limpeza completa em `~Scene2D`.
+- **Segurança HTTP e JSON**: Remoção de CORS `*`, reserva de fechamento JSON, `ExtractJsonBool` estrito e decodificação `\uXXXX`.
+- **16 idiomas**: Remoção de versões fixas e abreviações (`CAT`, `ATUALIZ.`) em todos os 16 idiomas e proteção de índice em `iconCache`.
 
 </details>
 
@@ -73,9 +79,10 @@
 
 ### Thay đổi và cải tiến chính
 
-- **An toàn đa luồng và thoát sạch**: Bảo vệ mutex cho `libjbc`, `ThreadHelper`, `HttpHelper`, tuần tự hóa `sceAppInstUtil`, bỏ nạp trùng `libjbc.prx` và chờ tác vụ USB/danh mục hoàn tất trước khi thoát.
-- **Tăng cường bộ nhớ, dung lượng và API HTTP**: Dùng `AppendSnprintf` an toàn cho JSON, kiểm tra dung lượng chặt chẽ trong `SystemInfo_CheckHasEnoughSpace`, giới hạn 256 MB tải HTTP, bỏ CORS `*` và bắt buộc `POST` cho `/api/install` và `/install/jobs`.
-- **Đồ họa, phông CJK và CI**: Pha trộn alpha số nguyên chính xác, tự nạp phông CJK hệ thống PS4 cạnh `Century Gothic`, sửa `iconCache` và siết chặt CI GitHub Actions kèm cache OpenOrbis, SHA-256 `libssl1.1` và `SHA256SUMS.txt`.
+- **Giao diện PS4 STORM HYPER VELVET 2.0.0**: Cập nhật bảng màu MIDNIGHT, viền 1px (`DrawFacetedBox`), nhãn trạng thái chữ trắng `#ffffff`, tiêu đề in đậm và cỡ chữ TV 18px.
+- **Ổn định C++ và đồ họa**: Khóa mutex trong `InstallLocalPkg`, kiểm tra `ftell`/`fread` trong `Font::Font`, kiểm tra `sceVideoOutRegisterBuffers` và giải phóng đầy đủ trong `~Scene2D`.
+- **Bảo mật HTTP và JSON**: Gỡ CORS `*`, dự phòng đóng ngoặc JSON, siết chặt `ExtractJsonBool` và giải mã `\uXXXX`.
+- **16 ngôn ngữ**: Gỡ chuỗi phiên bản cứng và từ viết tắt trên cả 16 ngôn ngữ, sửa kiểm tra chỉ mục `iconCache`.
 
 </details>
 
@@ -84,9 +91,10 @@
 
 ### Ключавыя змены і паляпшэнні
 
-- **Патокабяспека і карэктнае завяршэнне**: М'ютэкс-абарона `libjbc`, `ThreadHelper` і `HttpHelper`, серыялізацыя `sceAppInstUtil`, выдаленне паўторнай загрузкі `libjbc.prx` і чаканне фонавых задач USB/каталога перад выхадам.
-- **Абарона памяці, сховішча і HTTP API**: Бяспечны `AppendSnprintf` для JSON-адказаў, строгая праверка вольнага месца ў `SystemInfo_CheckHasEnoughSpace`, ліміт 256 МБ для HTTP-спампоўкі, выдаленне CORS `*` і строгі `POST` на `/api/install` і `/install/jobs`.
-- **Графіка, CJK-шрыфты і CI**: Дакладны альфа-блэндынг, сістэмны CJK-фолбэк шрыфтоў PS4 побач з `Century Gothic`, выпраўленне `iconCache` і ўзмоцнены CI з кэшам OpenOrbis, праверкай SHA-256 `libssl1.1` і `SHA256SUMS.txt`.
+- **Натыўны інтэрфейс PS4 STORM HYPER VELVET 2.0.0**: Палітра MIDNIGHT, тонкая 1px агранка (`DrawFacetedBox`), гарманічныя плашкі статусаў з белым тэкстам `#ffffff`, паўтлустыя загалоўкі і тэлевізійны шрыфт 18px.
+- **Стабільнасць C++ і відэа**: М'ютэкс у `InstallLocalPkg`, праверка `ftell`/`fread` у `Font::Font`, кантроль `sceVideoOutRegisterBuffers` і поўнае вызваленне памяці ў `~Scene2D`.
+- **Абарона HTTP і JSON**: Выдаленне wildcard CORS `*`, рэзерваванне закрываючых дужак JSON, строгі `ExtractJsonBool` і дэкадаванне `\uXXXX`.
+- **16 моў**: Выдаленне жорсткіх нумароў версій і скарачэнняў ва ўсіх 16 мовах і праверка межаў у `iconCache`.
 
 </details>
 
@@ -95,9 +103,10 @@
 
 ### Ключевые изменения и улучшения
 
-- **Потокобезопасность и корректный выход**: Добавлена защита мьютексами для `libjbc` (с выгрузкой модуля при сбое `sceKernelDlsym`), таблиц `ThreadHelper` и пула `HttpHelper`, сериализация вызовов `sceAppInstUtil`, проверка возврата `jbc_jailbreak_cred`/`jbc_set_cred` с откатом `orig_cred`, удаление повторной загрузки `libjbc.prx` и ожидание завершения фоновых задач USB и каталога перед освобождением памяти в `minimal_main.cpp`.
-- **Защита памяти, диска и HTTP API**: Все цепочки `pos += snprintf` в `Installer.cpp` и `WebServer.cpp` заменены на безопасный `AppendSnprintf`; исправлен `SystemInfo_CheckHasEnoughSpace` (больше не возвращает `true` при ошибке `statvfs`) и добавлена проверка места перед локальной установкой; введен лимит 256 МБ для `HttpHelper_DownloadFile`; убран wildcard `Access-Control-Allow-Origin: *` и введен строгий `POST` на `/api/install` и `/install/jobs`.
-- **16 языков, графика, типографика и CI**: Интерфейс расширен с 6 до всех 16 языков экосистемы STORM SOFT (`DE/EN/ES/FR/IT/PT/VI/BE/RU/UK/UR/AR/HI/BN/JA/ZH`) с миграцией старого `sppi_lang.ini`, добавлен системный Unicode/CJK-фолбэк шрифтов PS4 рядом с `Century Gothic`, исправлен точный целочисленный альфа-блендинг в `Graphics.cpp`, исправлена вставка пустых записей в `iconCache` (`UiRenderer.cpp`), а `.github/workflows/build.yml` переведен на минимальные права (`contents: read`/`write`), HTTPS `libssl1.1` с проверкой SHA-256, кэш OpenOrbis, проверку совпадения тега с `Makefile` и генерацию `SHA256SUMS.txt`.
+- **Нативный дизайн STORM HYPER VELVET 2.0.0 на PS4 (1080p 60 FPS)**: Обновлена палитра MIDNIGHT, внедрена тонкая 1px направленная огранка панелей, вкладок, строк и модальных окон (`DrawFacetedBox`), добавлены гармоничные плашки статусов и действий с белым текстом `#ffffff` (контраст >= 4.5:1), реализован полужирный синтез для заголовков и столбцов, увеличен мелкий шрифт для ТВ с 16px до 18px и добавлено безопасное обрезание длинных строк телеметрии в шапке.
+- **Надежность C++ и графического стека**: Вызов `sceAppInstUtilAppInstallPkg` в `InstallLocalPkg` защищен мьютексом `s_appInstUtilMutex` от гонок между USB и HTTP-установкой; добавлена проверка `ftell` и `fread` в `Font::Font(path, ...)`; включена проверка результата `sceVideoOutRegisterBuffers` и полное освобождение видеопамяти и очереди событий (`sceKernelDeleteEqueue`, `sceVideoOutClose`, `sceKernelMunmap`, `sceKernelReleaseDirectMemory`) в `~Scene2D`.
+- **Укрепление HTTP API и JSON**: Полностью удален wildcard-заголовок `Access-Control-Allow-Origin: *` и добавлен `X-Content-Type-Options: nosniff`; зарезервирован запас под закрывающие скобки во всех генераторах JSON-массивов (`BuildAppDetailsJson`, `BuildSavesListJson`, `BuildVolumesJsonArray`, `HandleListTasks`, `/apps/list`); ужесточен разбор `ExtractJsonBool` и добавлено декодирование `\uXXXX` в `ExtractJsonString`.
+- **16 языков и исправления UI**: Убран жесткий номер версии из `STR_APP_TITLE`, устранены сокращения (`KAT`, `CAT`, `DIM.`, `AVANZAM.`, `ATUALIZ.`, `FW`, `err`, `No BG`) во всех 16 локализациях, локализована подпись температуры APU и исправлена проверка границ в полноэкранном просмотре обложки без вставки пустых ключей в `iconCache`.
 
 </details>
 
@@ -106,9 +115,10 @@
 
 ### Ключові зміни та покращення
 
-- **Потокобезпека та коректний вихід**: Захист м'ютексами для `libjbc`, `ThreadHelper` та `HttpHelper`, серіалізація `sceAppInstUtil`, прибирання дубльованого завантаження `libjbc.prx` та очікування фонових задач USB/каталогу перед завершенням.
-- **Захист пам'яті, сховища та HTTP API**: Безпечний `AppendSnprintf` для JSON-відповідей, сувора перевірка вільного місця в `SystemInfo_CheckHasEnoughSpace`, ліміт 256 МБ для HTTP-завантажень, видалення CORS `*` та обов'язковий `POST` для `/api/install` і `/install/jobs`.
-- **Графіка, CJK-шрифти та CI**: Точний альфа-блендинг, системний CJK-фолбек шрифтів PS4 поруч із `Century Gothic`, виправлення `iconCache` та посилений CI з кешем OpenOrbis, перевіркою SHA-256 `libssl1.1` і `SHA256SUMS.txt`.
+- **Нативний інтерфейс PS4 STORM HYPER VELVET 2.0.0**: Оновлена палітра MIDNIGHT, тонка 1px огранка (`DrawFacetedBox`), гармонійні плашки статусів з білим текстом `#ffffff`, жирні заголовки та шрифт 18px для ТБ.
+- **Стабільність C++ і графіки**: М'ютекс у `InstallLocalPkg`, перевірка `ftell`/`fread` у `Font::Font`, контроль `sceVideoOutRegisterBuffers` та повне звільнення відеопам'яті в `~Scene2D`.
+- **Безпека HTTP та JSON**: Видалення wildcard CORS `*`, резервування закриваючих дужок JSON, суворий `ExtractJsonBool` і декодування `\uXXXX`.
+- **16 мов**: Прибрано жорстку версію та скорочення у всіх 16 локалізаціях і виправлено перевірку `iconCache`.
 
 </details>
 
@@ -117,9 +127,10 @@
 
 ### اہم تبدیلیاں اور بہتریاں
 
-- **تھریڈ سیفٹی اور محفوظ بندش**: `libjbc`، `ThreadHelper` اور `HttpHelper` کے لیے میوٹیکس تحفظ، `sceAppInstUtil` کی ترتیب، اور بندش سے پہلے بیک گراؤنڈ جابز کا انتظار۔
-- **میموری، اسٹوریج اور HTTP API تحفظ**: محفوظ `AppendSnprintf`، درست `SystemInfo_CheckHasEnoughSpace`، 256 MB ڈاؤن لوڈ حد، CORS `*` کا خاتمہ اور `/api/install` پر سخت `POST`۔
-- **گرافکس، CJK فونٹس اور CI**: درست الفا بلینڈنگ، `Century Gothic` کے ساتھ PS4 سسٹم CJK فال بیک، `iconCache` اصلاح، اور OpenOrbis کیش و `SHA256SUMS.txt` کے ساتھ محفوظ CI۔
+- **STORM HYPER VELVET 2.0.0 PS4 انٹرفیس**: MIDNIGHT پیلیٹ، باریک 1px بارڈرز (`DrawFacetedBox`)، سفید متن `#ffffff` کے ساتھ اسٹیٹس بیجز، بولڈ ہیڈرز اور 18px ٹی وی فونٹ۔
+- **C++ اور گرافکس استحکام**: `InstallLocalPkg` میں میوٹیکس تحفظ، `Font::Font` میں محفوظ ریڈنگ، اور `~Scene2D` میں مکمل میموری صفائی۔
+- **HTTP اور JSON تحفظ**: وائلڈ کارڈ CORS `*` کا خاتمہ، محفوظ JSON کلوزنگ مارجن، سخت `ExtractJsonBool` اور `\uXXXX` ڈیکوڈنگ۔
+- **16 زبانیں**: تمام 16 زبانوں سے مخففات اور ہارڈ کوڈ ورژن کا خاتمہ اور `iconCache` باؤنڈز فکس۔
 
 </details>
 
@@ -128,9 +139,10 @@
 
 ### التغييرات والتحسينات الرئيسية
 
-- **أمان الخيوط والإغلاق النظيف**: حماية `libjbc` و`ThreadHelper` و`HttpHelper` عبر mutex، وتسلسل استدعاءات `sceAppInstUtil`، وانتظار انتهاء مهام الخلفية قبل الإغلاق.
-- **تأمين الذاكرة والتخزين وواجهة HTTP**: استبدال `snprintf` بـ `AppendSnprintf` الآمن في ردود JSON، وفحص مساحة آمن في `SystemInfo_CheckHasEnoughSpace`، وحد 256 ميجابايت للتحميل، وإزالة CORS `*` وفرض `POST` على `/api/install` و`/install/jobs`.
-- **الرسوميات وخطوط CJK وCI**: مزج ألفا صحيح، وتحميل خط CJK احتياطي من نظام PS4 بجانب `Century Gothic`، وإصلاح `iconCache`، وتحصين GitHub Actions مع ذاكرة OpenOrbis وSHA-256 لـ `libssl1.1` وملف `SHA256SUMS.txt`.
+- **واجهة PS4 بتصميم STORM HYPER VELVET 2.0.0**: ألوان MIDNIGHT المحدثة، حواف دقيقة 1px (`DrawFacetedBox`)، شارات حالة بنص أبيض `#ffffff`، عناوين عريضة وخط 18px للتلفاز.
+- **استقرار C++ والرسوميات**: حماية `InstallLocalPkg` بـ mutex، والتحقق من `ftell`/`fread` في `Font::Font`، والتحقق من `sceVideoOutRegisterBuffers` وتنظيف كامل للذاكرة في `~Scene2D`.
+- **تحصين HTTP وJSON**: إزالة CORS `*`، وحجز مساحة لإغلاق JSON في القوائم الطويلة، وتشديد `ExtractJsonBool` وفك ترميز `\uXXXX`.
+- **16 لغة**: إزالة رقم الإصدار الثابت والاختصارات في جميع اللغات الـ 16 وإصلاح فحص الحدود في `iconCache`.
 
 </details>
 
@@ -139,9 +151,10 @@
 
 ### मुख्य बदलाव और सुधार
 
-- **थ्रेड सुरक्षा और सुरक्षित शटडाउन**: `libjbc`, `ThreadHelper` और `HttpHelper` के लिए म्यूटेक्स सुरक्षा, `sceAppInstUtil` सीरियलाइजेशन और बंद होने से पहले बैकग्राउंड कार्यों की प्रतीक्षा।
-- **मेमोरी, स्टोरेज और HTTP API सुरक्षा**: सुरक्षित `AppendSnprintf`, सख्त `SystemInfo_CheckHasEnoughSpace`, 256 MB डाउनलोड सीमा, वाइल्डकार्ड CORS हटाना और `/api/install` पर अनिवार्य `POST`।
-- **ग्राफिक्स, CJK फ़ॉन्ट और CI**: सटीक अल्फा ब्लेंडिंग, `Century Gothic` के साथ PS4 सिस्टम CJK फ़ॉलबैक, `iconCache` सुधार तथा OpenOrbis कैश व `SHA256SUMS.txt` के साथ सुरक्षित CI।
+- **PS4 पर STORM HYPER VELVET 2.0.0 UI**: MIDNIGHT पैलेट, पतले 1px बॉर्डर (`DrawFacetedBox`), `#ffffff` टेक्स्ट वाले स्टेटस बैज, बोल्ड हेडर और 18px टीवी फ़ॉन्ट।
+- **C++ और ग्राफिक्स स्थिरता**: `InstallLocalPkg` में म्यूटेक्स सुरक्षा, `Font::Font` में सुरक्षित फ़ाइल जांच और `~Scene2D` में पूर्ण वीडियो मेमोरी क्लीनअप।
+- **HTTP और JSON सुरक्षा**: वाइल्डकार्ड CORS `*` हटाना, सुरक्षित JSON क्लोज़िंग मार्जिन, सख्त `ExtractJsonBool` और `\uXXXX` डिकोडिंग।
+- **16 भाषाएं**: सभी 16 भाषाओं से हार्डकोड वर्ज़न व संक्षिप्त शब्द हटाना और `iconCache` बाउंड्स सुधार।
 
 </details>
 
@@ -150,9 +163,10 @@
 
 ### মূল পরিবর্তন ও উন্নতি
 
-- **থ্রেড নিরাপত্তা ও পরিচ্ছন্ন প্রস্থান**: `libjbc`, `ThreadHelper` ও `HttpHelper`-এ মিউটেক্স সুরক্ষা, `sceAppInstUtil` সিরিয়ালাইজেশন এবং বন্ধের আগে ব্যাকগ্রাউন্ড কাজের অপেক্ষা।
-- **মেমোরি, স্টোরেজ ও HTTP API সুরক্ষা**: নিরাপদ `AppendSnprintf`, কঠোর `SystemInfo_CheckHasEnoughSpace`, 256 MB ডাউনলোড সীমা, CORS `*` অপসারণ এবং `/api/install`-এ বাধ্যতামূলক `POST`।
-- **গ্রাফিক্স, CJK ফন্ট ও CI**: নির্ভুল আলফা ব্লেন্ডিং, `Century Gothic`-এর পাশাপাশি PS4 সিস্টেম CJK ফলব্যাক, `iconCache` সমাধান এবং OpenOrbis ক্যাশ ও `SHA256SUMS.txt`-সহ নিরাপদ CI।
+- **PS4-এ STORM HYPER VELVET 2.0.0 UI**: MIDNIGHT প্যালেট, 1px সূক্ষ্ম বর্ডার (`DrawFacetedBox`), `#ffffff` টেক্সটসহ স্ট্যাটাস ব্যাজ, বোল্ড হেডার এবং 18px টিভি ফন্ট।
+- **C++ ও গ্রাফিক্স স্থিতিশীলতা**: `InstallLocalPkg`-এ মিউটেক্স সুরক্ষা, `Font::Font`-এ ফাইল যাচাই এবং `~Scene2D`-এ সম্পূর্ণ ভিডিও মেমোরি ক্লিনআপ।
+- **HTTP ও JSON সুরক্ষা**: ওয়াইল্ডকার্ড CORS `*` অপসারণ, নিরাপদ JSON ক্লোজিং মার্জিন, কঠোর `ExtractJsonBool` এবং `\uXXXX` ডিকোডিং।
+- **১৬টি ভাষা**: সব ১৬টি ভাষা থেকে হার্ডকোড ভার্সন ও সংক্ষিপ্ত রূপ অপসারণ এবং `iconCache` বাউন্ডস ফিক্স।
 
 </details>
 
@@ -161,9 +175,10 @@
 
 ### 主な変更と改善点
 
-- **スレッド安全性と安全な終了処理**: `libjbc`、`ThreadHelper`、`HttpHelper` のミューテックス保護、`sceAppInstUtil` の直列化、`libjbc.prx` 重複ロードの削除、終了前のバックグラウンドジョブ完了待機を追加。
-- **メモリ・ストレージ・HTTP API の堅牢化**: JSON 生成を境界チェック付き `AppendSnprintf` へ統一、`SystemInfo_CheckHasEnoughSpace` の安全側判定と事前容量確認、ダウンロード上限 256 MB、ワイルドカード CORS 削除と `/api/install`・`/install/jobs` の `POST` 強制を実装。
-- **描画・CJK フォント・CI**: 整数アルファブレンドの精度修正、`Century Gothic` と併用する PS4 システム CJK フォールバック読み込み、`iconCache` の NULL 登録修正、および最小権限・OpenOrbis キャッシュ・`libssl1.1` SHA-256 検証・`SHA256SUMS.txt` を備えた CI へ刷新。
+- **PS4 ネイティブ STORM HYPER VELVET 2.0.0 UI (1080p 60 FPS)**: MIDNIGHT パレット刷新、1px の繊細なファセット枠 (`DrawFacetedBox`)、白文字 `#ffffff` 統一のステータスバッジ、見出しの疑似ボールド描画、TV 向け 18px 小フォントおよびヘッダークリッピングを実装。
+- **C++ ランタイムと描画の堅牢化**: `InstallLocalPkg` への `s_appInstUtilMutex` 追加、`Font::Font` の `ftell`/`fread` 検証、`sceVideoOutRegisterBuffers` のエラーチェックと `~Scene2D` での完全なリソース解放を実装。
+- **HTTP API と JSON 強化**: ワイルドカード CORS `*` の削除と `X-Content-Type-Options: nosniff` 追加、全 JSON 配列ビルダーの閉じ括弧マージン確保、`ExtractJsonBool` 厳格化および `\uXXXX` デコードを追加。
+- **16 言語品質**: `STR_APP_TITLE` からの固定バージョン削除、全 16 言語の略語解消、APU 温度ラベルの多言語化および `iconCache` 境界チェック修正を実施。
 
 </details>
 
@@ -172,17 +187,18 @@
 
 ### 主要更新与改进
 
-- **线程安全与干净退出**: 为 `libjbc`、`ThreadHelper` 和 `HttpHelper` 增加互斥锁保护，串行化 `sceAppInstUtil` 调用，移除重复加载 `libjbc.prx`，并在退出前等待 USB 与目录后台任务安全结束。
-- **内存、存储与 HTTP API 加固**: 在 `Installer.cpp` 与 `WebServer.cpp` 中使用带边界检查的 `AppendSnprintf` 生成 JSON；修复 `SystemInfo_CheckHasEnoughSpace` 在 `statvfs` 失败时误返 `true` 的问题并增加本地安装前空间校验；限制 HTTP 下载上限为 256 MB；移除通配符 CORS `*` 并强制 `/api/install` 与 `/install/jobs` 使用 `POST`。
-- **图形、CJK 字体与 CI 流水线**: 修复整数 Alpha 混合精度，在保留 `Century Gothic` 的同时惰性加载 PS4 系统 CJK 回退字体以清晰显示中文与日文，修复 `iconCache` 空指针写入，并加固 GitHub Actions（最小权限、`libssl1.1` SHA-256 校验、OpenOrbis 缓存、标签版本一致性校验与 `SHA256SUMS.txt`）。
+- **PS4 原生 STORM HYPER VELVET 2.0.0 界面 (1080p 60 FPS)**: 更新 MIDNIGHT 配色，为标签、行、卡片和弹窗加入 1px 精致切面边框 (`DrawFacetedBox`)，统一采用 `#ffffff` 白色文字的状态徽章，新增标题与列名的加粗渲染，小字号提升至 18px 适配电视观看并增加头部裁剪防止重叠。
+- **C++ 运行时与图形稳定性**: 为 `InstallLocalPkg` 中的 `sceAppInstUtilAppInstallPkg` 增加 `s_appInstUtilMutex` 互斥锁防止 USB 与 HTTP 并发竞争；在 `Font::Font` 中增加 `ftell`/`fread` 校验；校验 `sceVideoOutRegisterBuffers` 返回值并在 `~Scene2D` 中完整释放显存与事件队列。
+- **HTTP API 与 JSON 加固**: 移除通配符 CORS `*` 并添加 `X-Content-Type-Options: nosniff`；为所有 JSON 数组构建器预留闭合括号余量；收紧 `ExtractJsonBool` 仅匹配带引号键名并在 `ExtractJsonString` 中支持 `\uXXXX` 解码。
+- **16 种语言与界面修复**: 移除 `STR_APP_TITLE` 中的硬编码版本号，消除全部 16 种语言中的缩写，本地化 APU 温度标题并修复全屏图标预览的边界与 `iconCache` 空项插入问题。
 
 </details>
 
 <details>
 <summary><b>Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- **Прикрепленные файлы**: Пакет `STORM_PS4_PKG_INSTALLER_2.1.3.pkg` и файл контрольных сумм `SHA256SUMS.txt` доступны в секции **Assets** ниже.
+- **Прикрепленные файлы**: Пакет `STORM_PS4_PKG_INSTALLER_2.1.4.pkg` и файл контрольных сумм `SHA256SUMS.txt` доступны в секции **Assets** ниже.
 - **Контроль целостности**: Пакет собран из официального исходного кода через GitHub Actions с OpenOrbis PS4 Toolchain.
-- **Установка**: Скачайте `STORM_PS4_PKG_INSTALLER_2.1.3.pkg` и установите на PlayStation 4 через GoldHEN Debug Settings или `STORM PS4 PKG SENDER`.
+- **Установка**: Скачайте `STORM_PS4_PKG_INSTALLER_2.1.4.pkg` и установите на PlayStation 4 через GoldHEN Debug Settings или `STORM PS4 PKG SENDER`.
 
 </details>

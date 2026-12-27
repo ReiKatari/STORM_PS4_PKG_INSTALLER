@@ -7,26 +7,26 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-PlayStation%204-3B82F6?style=for-the-badge" alt="Platform" />
   <img src="https://img.shields.io/badge/Core-C%2B%2B%20%2B%20OpenOrbis-06B6D4?style=for-the-badge" alt="OpenOrbis" />
-  <img src="https://img.shields.io/badge/UI-1080p%2060%20FPS%20Native-10B981?style=for-the-badge" alt="UI" />
+  <img src="https://img.shields.io/badge/UI-STORM%20HYPER%20VELVET-10B981?style=for-the-badge" alt="UI" />
   <img src="https://img.shields.io/badge/Protocols-STORM%20%7C%20PackageFlow%20%7C%20RPI-8B5CF6?style=for-the-badge" alt="Protocols" />
   <img src="https://img.shields.io/badge/Locales-16%20Languages-F59E0B?style=for-the-badge" alt="Languages" />
 </p>
 
 <p align="center">
-  Нативный сетевой установщик и менеджер пакетов PKG для PlayStation 4 с аппаратным ускорением интерфейса, автообнаружением консоли, мониторингом температур и томов, браузером USB, каталогом ПК и поддержкой всех актуальных системных прошивок.
+  Нативный сетевой установщик и менеджер пакетов PKG для PlayStation 4 с плавным программным интерфейсом 1080p 60 FPS в стиле STORM HYPER VELVET, автообнаружением консоли, мониторингом температур и томов, браузером USB, каталогом ПК и поддержкой всех актуальных системных прошивок.
 </p>
 
 ---
 
 ## **Происхождение и архитектура**
 
-Оригинальное нативное приложение экосистемы **STORM SOFT** для PlayStation 4, созданное на языке C++ с использованием инструментария **OpenOrbis PS4 Toolchain**. Объединяет многопоточный HTTP-сервер с поддержкой протоколов `STORM`, `PackageFlow` и `Remote Package Installer`, системные вызовы `BGFT` и `AppInstUtil`, безопасную работу с привилегиями через `libjbc` и программный интерфейс 1080p 60 FPS в фирменном стиле **STORM AURORA FLUID**.
+Оригинальное нативное приложение экосистемы **STORM SOFT** для PlayStation 4, созданное на языке C++ с использованием инструментария **OpenOrbis PS4 Toolchain**. Объединяет многопоточный HTTP-сервер с поддержкой протоколов `STORM`, `PackageFlow` и `Remote Package Installer`, системные вызовы `BGFT` и `AppInstUtil`, безопасную работу с привилегиями через `libjbc` и нативный 1080p 60 FPS интерфейс на программном буфере `Scene2D` в утвержденном стиле **STORM HYPER VELVET**.
 
 ## **Технологический стек**
 
-- **Ядро и сеть**: C++, POSIX-потоки, динамический пул до 8 одновременных HTTP-соединений, UDP-маяк автообнаружения консоли (`STORM_PS4_DISCOVER`), JSON-парсер и асинхронный HTTP-клиент каталога ПК.
-- **Системные модули PS4**: `VideoOut`, `BGFT`, `AppInstUtil`, `Sysmodule`, `Net`, `NetCtl`, `UserService`, `SystemService`, `Pad` и динамическая загрузка `libSceLncUtil` и `libSceSystemService`.
-- **Графика и типографика**: Собственный конвейер `Scene2D` с точным целочисленным альфа-блендингом, предрендеренным фоном 1920x1080, кэшем глифов TrueType (`Century Gothic` с кириллицей, Unicode и системным CJK-фолбэком PS4 для китайского и японского языков), `stb_truetype` и `stb_image`.
+- **Ядро и сеть**: C++, POSIX-потоки, динамический пул до 8 одновременных HTTP-соединений (без wildcard CORS, с резервированием границ JSON и строгим разбором параметров), UDP-маяк автообнаружения консоли (`STORM_PS4_DISCOVER`), JSON-парсер и асинхронный HTTP-клиент каталога ПК.
+- **Системные модули PS4**: `VideoOut`, `BGFT`, `AppInstUtil` (сериализованный через мьютекс для локальных и сетевых задач), `Sysmodule`, `Net`, `NetCtl`, `UserService`, `SystemService`, `Pad` и динамическая загрузка `libSceLncUtil` и `libSceSystemService`.
+- **Графика и типографика**: Программный CPU-конвейер `Scene2D` с точным целочисленным альфа-блендингом, предрендеренным фоном 1920x1080, тонкими 1px гранями панелей и строк, гармоничными плашками статусов с белым текстом `#ffffff`, полужирным синтезом заголовков и кэшем глифов TrueType (`Century Gothic` с кириллицей, Unicode и системным CJK-фолбэком PS4), `stb_truetype` и `stb_image`.
 - **Локализация и сборка**: Встроенная поддержка всех 16 канонических языков экосистемы **STORM SOFT** (`Deutsch`, `English`, `Español`, `Français`, `Italiano`, `Português (Brasil)`, `Tiếng Việt`, `Беларуская`, `Русский`, `Українська`, `اردو`, `العربية`, `हिन्दी`, `বাংলা`, `日本語`, `简体中文`) с автоопределением системного языка Orbis OS, системным Unicode/CJK-фолбэком шрифтов PS4 и сборкой пакетов через `OpenOrbis PkgTool.Core`.
 
 ## **Ключевые возможности**
@@ -116,4 +116,4 @@
 
 - **Инструментарий и библиотеки**: **OpenOrbis PS4 Toolchain** (открытый кросс-компилятор, системные заголовки и сборщик пакетов), **libjbc** (безопасная работа с привилегиями пользовательского пространства), **stb_truetype** и **stb_image** (рендеринг шрифтов и декодирование изображений).
 - **Протоколы и экосистема PlayStation 4**: **GoldHEN** и **flatz** (Remote Package Installer), а также **PackageFlow** за развитие открытых протоколов сетевой установки.
-- **Тестирование и оформление**: **DerMensch34** за подробный баг-репорт и диагностику работы на консоли PS4 Slim, и **STORM TEAM** за единый дизайн **STORM AURORA FLUID** и инфраструктуру экосистемы приложений.
+- **Тестирование и оформление**: **DerMensch34** за подробный баг-репорт и диагностику работы на консоли PS4 Slim, и **STORM TEAM** за утвержденный дизайн **STORM HYPER VELVET** и инфраструктуру экосистемы приложений.
