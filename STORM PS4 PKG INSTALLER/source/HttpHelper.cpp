@@ -1,5 +1,6 @@
 #include "../include/HttpHelper.h"
 #include "../include/Common.h"
+#include <orbis/libkernel.h>
 #include <orbis/Http.h>
 #include <orbis/Ssl.h>
 #include <orbis/Net.h>
@@ -18,7 +19,8 @@
 #define PKG_CONTENT_ID_OFFSET 0x40
 #define PKG_CONTENT_ID_SIZE   36
 
-#define HTTP_USER_AGENT       "STORM/2.1.3"
+#define HTTP_USER_AGENT       "STORM/" APP_VERSION
+#define HTTP_VER_1_1          2 // ORBIS_HTTP_VERSION_1_1
 #define HTTP_TIMEOUT_SHORT_US 5000000U
 #define HTTP_TIMEOUT_FILE_US  15000000U
 
@@ -37,12 +39,15 @@ static void ApplyHttpTimeouts(int templateId, uint32_t timeoutUsec) {
     sceHttpSetResolveTimeOut(templateId, timeoutUsec);
     sceHttpSetConnectTimeOut(templateId, timeoutUsec);
     sceHttpSetSendTimeOut(templateId, timeoutUsec);
+    pthread_mutex_lock(&s_httpMutex);
     if (!s_recvTimeoutResolved) {
         s_pfnRecvTimeout = (sceHttpSetRecvTimeOut_t)dlsym(RTLD_DEFAULT, "sceHttpSetRecvTimeOut");
         s_recvTimeoutResolved = true;
     }
-    if (s_pfnRecvTimeout) {
-        s_pfnRecvTimeout(templateId, timeoutUsec);
+    sceHttpSetRecvTimeOut_t fn = s_pfnRecvTimeout;
+    pthread_mutex_unlock(&s_httpMutex);
+    if (fn) {
+        fn(templateId, timeoutUsec);
     }
 }
 
@@ -76,14 +81,21 @@ int HttpHelper_Init(int netMemId) {
         s_sslCtxId = ret;
     } else {
         s_sslCtxId = -1;
-        Log("HttpHelper_Init: sceSslInit failed (0x%08X)", ret);
+        Log("HttpHelper_Init: sceSslInit failed (0x%08X) - continuing HTTP-only", ret);
     }
 
-    ret = sceHttpInit(s_netPoolId, s_sslCtxId, 0x100000);
+    int sslArg = (s_sslCtxId >= 0) ? s_sslCtxId : 0;
+    ret = sceHttpInit(s_netPoolId, sslArg, 0x100000);
+    if (ret < 0 && s_sslCtxId < 0) {
+        Log("HttpHelper_Init: sceHttpInit(ssl=0) returned 0x%08X, retrying with ssl=-1", ret);
+        ret = sceHttpInit(s_netPoolId, -1, 0x100000);
+    }
     if (ret < 0) {
         Log("HttpHelper_Init: sceHttpInit(netPool=%d, ssl=%d) failed (0x%08X)", s_netPoolId, s_sslCtxId, ret);
         if (s_sslCtxId >= 0) {
+#ifndef STORM_PRX_DAEMON
             sceSslTerm();
+#endif
             s_sslCtxId = -1;
         }
         if (s_ownsNetPool && s_netPoolId >= 0) {
@@ -113,7 +125,9 @@ void HttpHelper_Term() {
         s_httpPoolId = -1;
     }
     if (s_sslCtxId >= 0) {
+#ifndef STORM_PRX_DAEMON
         sceSslTerm();
+#endif
         s_sslCtxId = -1;
     }
     if (s_ownsNetPool && s_netPoolId >= 0) {
@@ -143,7 +157,7 @@ int64_t HttpHelper_GetFileSize(const char* url) {
     int poolId = AcquireHttpPoolId();
     if (poolId < 0) return -1;
 
-    int templateId = sceHttpCreateTemplate(poolId, HTTP_USER_AGENT, 1, 0);
+    int templateId = sceHttpCreateTemplate(poolId, HTTP_USER_AGENT, HTTP_VER_1_1, 0);
     if (templateId < 0) return -1;
     ApplyHttpTimeouts(templateId, HTTP_TIMEOUT_SHORT_US);
 
@@ -181,12 +195,10 @@ int64_t HttpHelper_GetFileSize(const char* url) {
 
 int HttpHelper_DownloadPartial(const char* url, void* buffer, int maxSize, int64_t* outFileSize) {
     if (!url || !url[0] || !buffer || maxSize <= 0) return -1;
-    if (!s_initialized) {
-        int ret = HttpHelper_Init();
-        if (ret < 0) return ret;
-    }
+    int poolId = AcquireHttpPoolId();
+    if (poolId < 0) return -1;
 
-    int templateId = sceHttpCreateTemplate(s_httpPoolId, HTTP_USER_AGENT, 1, 0);
+    int templateId = sceHttpCreateTemplate(poolId, HTTP_USER_AGENT, HTTP_VER_1_1, 0);
     if (templateId < 0) return templateId;
     ApplyHttpTimeouts(templateId, HTTP_TIMEOUT_SHORT_US);
 
@@ -228,7 +240,10 @@ int HttpHelper_DownloadPartial(const char* url, void* buffer, int maxSize, int64
         int32_t result = 0;
         size_t contentLen = 0;
         if (sceHttpGetResponseContentLength(reqId, &result, &contentLen) >= 0 && result == 0) {
-            *outFileSize = (int64_t)contentLen;
+            // Note: on HTTP 206 Partial Content, Content-Length is the range slice length (not total file size)
+            if (statusCode == 200) {
+                *outFileSize = (int64_t)contentLen;
+            }
         }
     }
 
@@ -247,6 +262,66 @@ int HttpHelper_DownloadPartial(const char* url, void* buffer, int maxSize, int64
     sceHttpDeleteConnection(connId);
     sceHttpDeleteTemplate(templateId);
     return totalRead;
+}
+
+bool HttpHelper_ProbeUrl(const char* url, int* outHttpCode, int* outRttMs, int* outSceErr) {
+    if (outHttpCode) *outHttpCode = 0;
+    if (outRttMs) *outRttMs = 0;
+    if (outSceErr) *outSceErr = 0;
+    if (!url || !url[0] || !Storm_IsValidHttpUrl(url)) {
+        if (outSceErr) *outSceErr = -1;
+        return false;
+    }
+    int poolId = AcquireHttpPoolId();
+    if (poolId < 0) {
+        if (outSceErr) *outSceErr = poolId;
+        return false;
+    }
+    uint64_t t0 = sceKernelGetProcessTime();
+    int templateId = sceHttpCreateTemplate(poolId, HTTP_USER_AGENT, HTTP_VER_1_1, 0);
+    if (templateId < 0) {
+        if (outSceErr) *outSceErr = templateId;
+        return false;
+    }
+    ApplyHttpTimeouts(templateId, 3000000U); // 3s fast probe timeout
+
+    int connId = sceHttpCreateConnectionWithURL(templateId, url, 0);
+    if (connId < 0) {
+        sceHttpDeleteTemplate(templateId);
+        if (outSceErr) *outSceErr = connId;
+        return false;
+    }
+    int reqId = sceHttpCreateRequestWithURL(connId, ORBIS_METHOD_GET, url, 0);
+    if (reqId < 0) {
+        sceHttpDeleteConnection(connId);
+        sceHttpDeleteTemplate(templateId);
+        if (outSceErr) *outSceErr = reqId;
+        return false;
+    }
+    sceHttpAddRequestHeader(reqId, "Range", "bytes=0-0", 0);
+
+    int ret = sceHttpSendRequest(reqId, NULL, 0);
+    bool ok = false;
+    if (ret >= 0) {
+        int32_t code = 0;
+        int codeRet = sceHttpGetStatusCode(reqId, &code);
+        if (codeRet >= 0) {
+            if (outHttpCode) *outHttpCode = (int)code;
+            ok = (code >= 200 && code < 400);
+        } else if (outSceErr) {
+            *outSceErr = codeRet;
+        }
+    } else if (outSceErr) {
+        *outSceErr = ret;
+    }
+
+    uint64_t dtUs = sceKernelGetProcessTime() - t0;
+    if (outRttMs) *outRttMs = (int)(dtUs / 1000ULL);
+
+    sceHttpDeleteRequest(reqId);
+    sceHttpDeleteConnection(connId);
+    sceHttpDeleteTemplate(templateId);
+    return ok;
 }
 
 bool HttpHelper_ExtractPkgInfo(const char* url, char* outContentId, int idMaxLen,
@@ -308,11 +383,10 @@ bool HttpHelper_ExtractPkgInfo(const char* url, char* outContentId, int idMaxLen
 
 bool HttpHelper_DownloadRange(const char* url, int64_t offset, int size, void* buffer) {
     if (!url || !url[0] || !buffer || size <= 0 || offset < 0) return false;
-    if (!s_initialized) {
-        if (HttpHelper_Init() < 0) return false;
-    }
+    int poolId = AcquireHttpPoolId();
+    if (poolId < 0) return false;
 
-    int templateId = sceHttpCreateTemplate(s_httpPoolId, HTTP_USER_AGENT, 1, 0);
+    int templateId = sceHttpCreateTemplate(poolId, HTTP_USER_AGENT, HTTP_VER_1_1, 0);
     if (templateId < 0) return false;
     ApplyHttpTimeouts(templateId, HTTP_TIMEOUT_SHORT_US);
 
@@ -369,11 +443,10 @@ bool HttpHelper_DownloadRange(const char* url, int64_t offset, int size, void* b
 
 bool HttpHelper_DownloadFile(const char* url, const char* localPath) {
     if (!url || !url[0] || !localPath || !localPath[0]) return false;
-    if (!s_initialized) {
-        if (HttpHelper_Init() < 0) return false;
-    }
+    int poolId = AcquireHttpPoolId();
+    if (poolId < 0) return false;
 
-    int templateId = sceHttpCreateTemplate(s_httpPoolId, HTTP_USER_AGENT, 1, 0);
+    int templateId = sceHttpCreateTemplate(poolId, HTTP_USER_AGENT, HTTP_VER_1_1, 0);
     if (templateId < 0) return false;
     ApplyHttpTimeouts(templateId, HTTP_TIMEOUT_FILE_US);
 
@@ -459,7 +532,7 @@ int HttpHelper_GetText(const char* url, char* outBuf, int maxLen) {
     int poolId = AcquireHttpPoolId();
     if (poolId < 0) return -1;
 
-    int templateId = sceHttpCreateTemplate(poolId, HTTP_USER_AGENT, 1, 0);
+    int templateId = sceHttpCreateTemplate(poolId, HTTP_USER_AGENT, HTTP_VER_1_1, 0);
     if (templateId < 0) return templateId;
     ApplyHttpTimeouts(templateId, HTTP_TIMEOUT_SHORT_US);
 

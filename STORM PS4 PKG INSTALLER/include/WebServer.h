@@ -20,8 +20,14 @@ bool WebServer_IsPkgFlowPortActive();
 bool WebServer_IsDiscoveryActive();
 
 void WebServer_SetLocalIp(const char* ip);
+void WebServer_SetDaemonMode(bool enabled);
+bool WebServer_IsDaemonMode();
+bool WebServer_ProbeLocalDaemon(int port);
+void WebServer_SetDiagState(bool hasGraphics, int graphicsError, bool firstFlipDone, uint32_t frameCount, int splashRet);
 bool WebServer_GetLastSender(char* ip, size_t len, int* port);
+void WebServer_RequestStop();
 void WebServer_Stop();
+void WebServer_WaitForDrain(int timeoutMs);
 bool WebServer_IsRunning();
 const char* WebServer_GetLastError();
 

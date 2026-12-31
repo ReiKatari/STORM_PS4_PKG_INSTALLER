@@ -91,15 +91,22 @@ enum StringId {
     STR_UNIT_MB,
     STR_UNIT_GB,
     STR_CATALOG_ERR,
+    STR_VOL_INT,
+    STR_VOL_EXT,
+    STR_THEME,
+    STR_ACCENT,
     STR_COUNT
 };
 
-// Initialize localization (call AFTER ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE is loaded!)
+// Initialize localization and persisted STORM MONOLITH appearance settings (call AFTER SystemService is loaded)
 void Localization_Init();
 
 AppLanguage Localization_GetLanguage();
 void Localization_SetLanguage(AppLanguage lang);
 AppLanguage Localization_CycleLanguage();
+
+void Localization_GetSavedAppearance(int* outThemeIdx, int* outAccentIdx);
+void Localization_SaveAppearance(int themeIdx, int accentIdx);
 
 const char* Loc(StringId id);
 const char* LocCategory(const char* rawCategory);

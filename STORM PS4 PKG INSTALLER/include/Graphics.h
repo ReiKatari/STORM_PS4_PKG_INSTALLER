@@ -43,7 +43,11 @@ private:
     int frameBufferSize;
     int frameBufferCount;
     int activeFrameBufferIdx;
+    int lastError;
+    int lastFlipResult;
+    bool hasFlipEvent;
 
+    void Cleanup();
     bool initFlipQueue();
     bool allocateFrameBuffers(int num);
     bool allocateVideoMem(size_t size, int alignment);
@@ -53,8 +57,10 @@ public:
     ~Scene2D();
 
     bool Init(size_t memSize, int numFrameBuffers);
+    int GetLastError() const { return lastError; }
+    int GetLastFlipResult() const { return lastFlipResult; }
 
-    void SubmitFlip(int frameID);
+    bool SubmitFlip(int frameID);
     void FrameWait(int frameID);
     void FrameBufferSwap();
     void FrameBufferClear();
@@ -69,8 +75,12 @@ public:
 
     void DrawPixel(int x, int y, Color color);
     void DrawRectangle(int x, int y, int w, int h, Color color);
-    void DrawText(const char* text, int x, int y, Color color, int scale = 3);
+    void DrawRoundedRect(int x, int y, int w, int h, int radius, Color color);
+    void DrawRoundedOutline(int x, int y, int w, int h, int radius, int thickness, Color color);
 };
+
+void Graphics_EnableFallbackFonts(bool enable);
+void Graphics_ReleaseFallbackFonts();
 
 struct CachedGlyph {
     int w;
@@ -85,6 +95,7 @@ struct CachedGlyph {
 class Font {
 private:
     std::unordered_map<uint32_t, CachedGlyph> glyphCache;
+    uint32_t cachedFbEpoch;
     int ascent;
     int descent;
     int lineGap;

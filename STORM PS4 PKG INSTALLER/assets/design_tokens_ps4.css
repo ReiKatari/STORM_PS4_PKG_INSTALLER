@@ -1,0 +1,70 @@
+/* STORM PS4 PKG INSTALLER - Canonical STORM MONOLITH (4.0.0) Token Specification
+   Synced 1-to-1 with source/UiRenderer.cpp (13 themes, 13 accents, 11 Law-61 --ico-* tokens, Century Gothic, 22x22 optical dot-field). */
+:root {
+  --font-family: "Century Gothic", "Trebuchet MS", sans-serif;
+  --f-width: 1px;
+  --f-top: rgba(255, 255, 255, 0.28);
+  --f-left: rgba(255, 255, 255, 0.20);
+  --f-right: rgba(5, 3, 14, 0.72);
+  --f-bot: rgba(4, 2, 12, 0.84);
+  --f-in-top: rgba(255, 255, 255, 0.11);
+  --f-in-bot: rgba(0, 0, 0, 0.34);
+  --f-outer: rgba(255, 255, 255, 0.12);
+  /* STORM MONOLITH (4.0.0) Frosted Obsidian & Optical Dot-Field Tokens */
+  --st-glass-blur: 18px;
+  --st-pane-bg: rgba(12, 16, 24, 0.88);
+  --st-module-bg: rgba(14, 18, 28, 0.82);
+  --st-line: rgba(255, 255, 255, 0.08);
+  --st-line-hi: rgba(255, 255, 255, 0.14);
+  --st-rim-top: rgba(255, 255, 255, 0.11);
+  --st-stage-dot: rgba(255, 255, 255, 0.055);
+  /* 13 Canonical Accents */
+  --acc-violet: #8b5cf6;
+  --acc-cyan: #06b6d4;
+  --acc-blue: #3b82f6;
+  --acc-indigo: #6366f1;
+  --acc-teal: #14b8a6;
+  --acc-emerald: #10b981;
+  --acc-lime: #84cc16;
+  --acc-amber: #f59e0b;
+  --acc-orange: #f97316;
+  --acc-crimson: #ef4444;
+  --acc-rose: #f43f5e;
+  --acc-pink: #ec4899;
+  --acc-platinum: #e2e8f0;
+  /* 11 Law-61 Semantic Multi-Color Icon Tokens (Dark Base) */
+  --ico-violet: #c084fc;
+  --ico-indigo: #818cf8;
+  --ico-sky: #38bdf8;
+  --ico-cyan: #22d3ee;
+  --ico-teal: #2dd4bf;
+  --ico-emerald: #34d399;
+  --ico-lime: #a3e635;
+  --ico-amber: #fbbf24;
+  --ico-orange: #fb923c;
+  --ico-rose: #fb7185;
+  --ico-pink: #f472b6;
+}
+
+/* 13 Canonical STORM MONOLITH (4.0.0) Themes (exact parity with UiRenderer.cpp s_themes[] & design_system_manifest.json) */
+body.theme-day { --bg: #f8fafd; --bg-2: #edf2f8; --surface: rgba(255, 255, 255, 0.96); --surface-2: rgba(241, 245, 251, 0.96); --surface-solid: #ffffff; --hover: #e6edf7; --text: #000000; --label: #000000; --muted: #000000; --f-width: 1px; --f-top: #ffffff; --f-left: #f8fafc; --f-outer: rgba(15, 23, 42, 0.16); --st-stage-dot: rgba(15, 23, 42, 0.085); --ico-violet: #6d28d9; --ico-indigo: #4338ca; --ico-sky: #0369a1; --ico-cyan: #0e7490; --ico-teal: #0f766e; --ico-emerald: #047857; --ico-lime: #3f6212; --ico-amber: #b45309; --ico-orange: #c2410c; --ico-rose: #be123c; --ico-pink: #be185d; }
+body.theme-night { --bg: #06070a; --bg-2: #0d1016; --surface: rgba(18, 22, 31, 0.92); --surface-2: rgba(27, 33, 46, 0.84); --surface-solid: #12161f; --hover: #242c3d; --text: #ffffff; --muted: #ffffff; --f-width: 1px; --f-top: rgba(255, 255, 255, 0.28); --f-left: rgba(255, 255, 255, 0.20); --f-outer: rgba(255, 255, 255, 0.12); }
+body.theme-midnight { --bg: #0a091c; --bg-2: #121030; --surface: rgba(24, 22, 62, 0.92); --surface-2: rgba(34, 31, 84, 0.82); --surface-solid: #18163e; --hover: #2d296b; --text: #ffffff; --muted: #ffffff; --f-width: 1px; --f-top: rgba(186, 198, 255, 0.30); --f-left: rgba(186, 198, 255, 0.22); --f-outer: rgba(186, 198, 255, 0.14); }
+body.theme-dream { --bg: #e4d2fc; --bg-2: #d6bcf9; --surface: rgba(247, 238, 255, 0.95); --surface-2: rgba(236, 220, 251, 0.92); --surface-solid: #f7eeff; --hover: #e0c8f8; --text: #000000; --label: #000000; --muted: #000000; --f-width: 1px; --f-top: #ffffff; --f-left: #f7eeff; --f-outer: rgba(124, 58, 237, 0.26); --st-stage-dot: rgba(88, 28, 135, 0.085); --ico-violet: #6d28d9; --ico-indigo: #4338ca; --ico-sky: #0369a1; --ico-cyan: #0e7490; --ico-teal: #0f766e; --ico-emerald: #047857; --ico-lime: #3f6212; --ico-amber: #b45309; --ico-orange: #c2410c; --ico-rose: #be123c; --ico-pink: #be185d; }
+body.theme-elements { --bg: #efede4; --bg-2: #e4e1d5; --surface: rgba(252, 251, 247, 0.96); --surface-2: rgba(237, 234, 224, 0.94); --surface-solid: #fcfbf7; --hover: #e3dfd2; --text: #000000; --label: #000000; --muted: #000000; --f-width: 1px; --f-top: #ffffff; --f-left: #fcfbf7; --f-outer: rgba(45, 62, 48, 0.22); --st-stage-dot: rgba(45, 62, 48, 0.085); --ico-violet: #6d28d9; --ico-indigo: #4338ca; --ico-sky: #0369a1; --ico-cyan: #0e7490; --ico-teal: #0f766e; --ico-emerald: #047857; --ico-lime: #3f6212; --ico-amber: #b45309; --ico-orange: #c2410c; --ico-rose: #be123c; --ico-pink: #be185d; }
+body.theme-gothic { --bg: #100b14; --bg-2: #1a1221; --surface: rgba(33, 23, 43, 0.94); --surface-2: rgba(45, 31, 58, 0.84); --surface-solid: #21172b; --hover: #39284a; --text: #ffffff; --muted: #ffffff; --f-width: 1px; --f-top: rgba(216, 180, 254, 0.28); --f-left: rgba(216, 180, 254, 0.20); --f-outer: rgba(216, 180, 254, 0.14); }
+body.theme-energy { --bg: #09121e; --bg-2: #101e30; --surface: rgba(21, 39, 62, 0.92); --surface-2: rgba(29, 53, 84, 0.84); --surface-solid: #15273e; --hover: #26456c; --text: #ffffff; --muted: #ffffff; --f-width: 1px; --f-top: rgba(56, 189, 248, 0.34); --f-left: rgba(56, 189, 248, 0.24); --f-outer: rgba(14, 165, 233, 0.16); }
+body.theme-blade { --bg: #0f1216; --bg-2: #181c22; --surface: rgba(31, 37, 45, 0.92); --surface-2: rgba(41, 49, 59, 0.84); --surface-solid: #1f252d; --hover: #343e4b; --text: #ffffff; --muted: #ffffff; --f-width: 1px; --f-top: rgba(203, 213, 225, 0.26); --f-left: rgba(203, 213, 225, 0.19); --f-outer: rgba(203, 213, 225, 0.12); }
+body.theme-electro { --bg: #061522; --bg-2: #0b2236; --surface: rgba(16, 45, 71, 0.92); --surface-2: rgba(23, 61, 94, 0.84); --surface-solid: #102d47; --hover: #1f4f78; --text: #ffffff; --muted: #ffffff; --f-width: 1px; --f-top: rgba(34, 211, 238, 0.34); --f-left: rgba(34, 211, 238, 0.24); --f-outer: rgba(34, 211, 238, 0.16); }
+body.theme-fantasy { --bg: #130e24; --bg-2: #1d1636; --surface: rgba(37, 28, 69, 0.92); --surface-2: rgba(49, 37, 90, 0.84); --surface-solid: #251c45; --hover: #3e3070; --text: #ffffff; --muted: #ffffff; --f-width: 1px; --f-top: rgba(234, 197, 114, 0.34); --f-left: rgba(234, 197, 114, 0.24); --f-outer: rgba(212, 175, 55, 0.16); }
+body.theme-cyberpunk-2077 { --bg: #08070c; --bg-2: #14080e; --surface: rgba(29, 12, 20, 0.94); --surface-2: rgba(40, 16, 27, 0.86); --surface-solid: #1d0c14; --hover: #361524; --text: #ffffff; --muted: #ffffff; --f-width: 1px; --f-top: rgba(252, 238, 10, 0.48); --f-left: rgba(0, 240, 255, 0.38); --f-outer: rgba(255, 0, 60, 0.24); }
+body.theme-warhammer-40k { --bg: #0b0908; --bg-2: #16100e; --surface: rgba(31, 22, 19, 0.94); --surface-2: rgba(43, 29, 25, 0.86); --surface-solid: #1f1613; --hover: #382520; --text: #ffffff; --muted: #ffffff; --f-width: 1px; --f-top: rgba(212, 175, 55, 0.48); --f-left: rgba(185, 28, 28, 0.36); --f-outer: rgba(212, 175, 55, 0.20); }
+body.theme-city { --bg: #b9c3d1; --bg-2: #a8b4c5; --surface: rgba(211, 220, 231, 0.94); --surface-2: rgba(198, 209, 223, 0.92); --surface-solid: #d3dce7; --hover: #b8c5d6; --text: #000000; --label: #000000; --muted: #000000; --f-width: 1px; --f-top: #e2e8f0; --f-left: #d3dce7; --f-outer: rgba(30, 41, 59, 0.34); --st-stage-dot: rgba(15, 23, 42, 0.09); --ico-violet: #6d28d9; --ico-indigo: #4338ca; --ico-sky: #0369a1; --ico-cyan: #0e7490; --ico-teal: #0f766e; --ico-emerald: #047857; --ico-lime: #3f6212; --ico-amber: #b45309; --ico-orange: #c2410c; --ico-rose: #be123c; --ico-pink: #be185d; }
+
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb { background: var(--f-outer); border-radius: 4px; }
+::-webkit-scrollbar-corner { background: var(--bg-2); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

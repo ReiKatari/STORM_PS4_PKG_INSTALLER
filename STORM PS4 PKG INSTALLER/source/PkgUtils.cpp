@@ -120,27 +120,37 @@ bool PkgUtils::GetTitleAndIcon(const char* url, char* outTitle, int titleLen, ch
     }
 
     if (iconOffset > 0 && iconSize > 0 && iconSize < 5 * 1024 * 1024 && outIconPath && iconPathLen > 1) {
-        const char* tempDir = "/user/app/sppi_temp";
-        mkdir(tempDir, 0777);
-        char targetPath[256];
-        snprintf(targetPath, sizeof(targetPath), "%s/icon_%d.png", tempDir, taskId);
-        uint8_t* iconData = (uint8_t*)malloc(iconSize);
-        if (iconData) {
-            if (HttpHelper_DownloadRange(url, iconOffset, (int)iconSize, iconData)) {
-                int fd = open(targetPath, O_WRONLY | O_CREAT | O_TRUNC, 0777);
-                if (fd >= 0) {
-                    ssize_t written = write(fd, iconData, iconSize);
-                    close(fd);
-                    if (written == (ssize_t)iconSize) {
-                        strncpy(outIconPath, targetPath, (size_t)(iconPathLen - 1));
-                        outIconPath[iconPathLen - 1] = '\0';
-                    } else {
-                        unlink(targetPath);
-                        outIconPath[0] = '\0';
+        const char* tempDirs[2] = { "/user/app/sppi_temp", "/data/sppi_temp" };
+        const char* chosenDir = NULL;
+        for (int d = 0; d < 2; d++) {
+            mkdir(tempDirs[d], 0777);
+            struct stat dst;
+            if (stat(tempDirs[d], &dst) == 0 && S_ISDIR(dst.st_mode)) {
+                chosenDir = tempDirs[d];
+                break;
+            }
+        }
+        if (chosenDir) {
+            char targetPath[256];
+            snprintf(targetPath, sizeof(targetPath), "%s/icon_%d.png", chosenDir, taskId);
+            uint8_t* iconData = (uint8_t*)malloc(iconSize);
+            if (iconData) {
+                if (HttpHelper_DownloadRange(url, iconOffset, (int)iconSize, iconData)) {
+                    int fd = open(targetPath, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+                    if (fd >= 0) {
+                        ssize_t written = write(fd, iconData, iconSize);
+                        close(fd);
+                        if (written == (ssize_t)iconSize) {
+                            strncpy(outIconPath, targetPath, (size_t)(iconPathLen - 1));
+                            outIconPath[iconPathLen - 1] = '\0';
+                        } else {
+                            unlink(targetPath);
+                            outIconPath[0] = '\0';
+                        }
                     }
                 }
+                free(iconData);
             }
-            free(iconData);
         }
     }
 

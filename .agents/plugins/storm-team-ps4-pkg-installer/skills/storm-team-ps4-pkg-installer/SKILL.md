@@ -22,6 +22,50 @@ description: Проектный AAA-совет STORM TEAM v7.0 для STORM PS4 
 5. **3-фазный AAA-цикл с Separation of Duties**: `Phase 1: Audit & Blueprint` -> `Phase 2: Build & Integrate (AUTHOR)` -> `Phase 3: Verify & Release Gate (VERIFIER + OPS)`. Автор никогда не закрывает свой собственный тикет.
 6. **Тихий фон и лимиты**: `STORM_QA_SILENT_BG=1`, `BelowNormal`, >=1 свободное ядро ЦП, только ASCII `-` (`#2093`).
 
+<!-- STORM_INOCULATION_START -->
+## Активный реестр нулевого повтора ошибок (`G-ZERO-REPEAT-ERRORS`, epoch=35)
+- **Безусловное Always-On подключение (`G-STORM-TEAM-ALWAYS-ON`) и 0 пропущенных находок (`G-ZERO-DROPPED-FINDINGS`)**: совет подключается при КАЖДЫХ изменениях; 100% находок `P0/P1/P2` закрываются и сверяются `verify-ledger --strict`.
+- **Автономный цикл самопроверки (`G-AUTONOMOUS-SELF-VERIFY-LOOP`)**: до показа результата пользователю ОБЯЗАТЕЛЕН цикл `AUTHOR -> независимый VERIFIER -> verify-release --strict -> исправление -> повторная проверка` до `0 P0 / 0 P1 / 0 P2`.
+- **Жесткий предрелизный гейт (`G-PRE-DELIVERY-HARD-GATE`)**: `python "F:\STORM TEAM\tools\storm_team_cli.py" verify-release --project-dir "<PROJECT_DIR>" [--ui-target "<URL_OR_HTML>"] [--test-cmd "<CMD>"] --strict`.
+- **Запрет повтора исторических ошибок (обязательный чек-лист для каждого `AUTHOR` и `VERIFIER`)**:
+  - `DEF-001` (`P0`, Law 71, `DRAG_DROP_PROMPT_WITHOUT_HANDLER`): Dead Drag-and-Drop prompt without working desktop/UIPI drop pipeline
+  - `DEF-002` (`P1`, Law 74 / Law 61, `MONOCHROME_UI_ICONS_VIOLATION`): Dropped P1/P2 specialist findings and monochrome SVG icon blind spot (P1-023 class)
+  - `DEF-003` (`P0`, Law 72, `CHECKBOX_SHAPE_DRIFT_VIOLATION`): Drifted checkboxes, native scrollbars, and unbordered/uncentered tables
+  - `DEF-004` (`P0`, Law 73, `BLOCK_OVERLAP_COLLISION`): Overlapping/zero-gap blocks, clipped panels, and corrupted Cyrillic font decode
+  - `DEF-005` (`P0`, Law 75, `CARD_ERGONOMICS_VIOLATION`): Cramped fixed sidebar and card text-on-badge or button clipping collisions
+  - `DEF-006` (`P0`, Law 76, `EXTERNAL_CDN_SCRIPT_DEPENDENCY`): Offline external CDN failure, middot leakage, capsule bloat, and indistinct light themes
+  - `DEF-007` (`P0`, Law 76, `COLLAPSED_SIDEBAR_CONTAINMENT_VIOLATION`): Collapsed icon-only sidebar chopped brand, glued label+value, button text bleed, and sidebar scrollbar
+  - `DEF-008` (`P0`, Law 76, `UI_MATRIX_EXHAUSTIVE_SWEEP_VIOLATION`): Single-state happy-path QA missing mobile 390px overflow, alternate tab breaks, and ragged button grids
+  - `DEF-009` (`P0`, Law 76, `POPOVER_OCCLUDED_BY_FOREIGN_ELEMENT`): Dropdown or popover menu sliced or occluded by sibling toolbar/chip stacking context
+  - `DEF-010` (`P0`, Law 76, `EXCESSIVE_PILL_RADIUS_VIOLATION`): Bright solid selection drowning icons, selection/focus outline clipping, capsule pill radius >6px/>8px, fake web Snap Layouts, duplicate Settings/About, and unrequested gimmicks
+  - `DEF-011` (`P0`, Law 76, `HORIZONTAL_PAGE_OVERFLOW`): Mobile 390x844 table horizontal scroll, tabs/KPI edge overflow, text clipping, and bottom-nav overlap on pagination
+  - `DEF-012` (`P0`, Law 76, `AMBIGUOUS_INLINE_TOGGLE_ROW_VIOLATION`): Chaotic ragged option button rows, unnecessary background canvas shaders, ambiguous inline multi-toggle rows, and redundant website footers
+  - `DEF-013` (`P0`, Law 76 + Ecosystem Unification Section 5, `ECOSYSTEM_PROFILE_EXPLICIT_USER_ONLY_AND_PURE_STORM_HUB`): Silent background ecosystem_profile.json theme hijack and non-STORM apps inside STORM Ecosystem Hub
+  - `DEF-014` (`P0`, Law 11 + Law 70 + Law 76, `WINDOW_CONTROLS_SNAP_AND_MODE_EXIT_VIOLATION`): Compact mode exit button hidden by narrow media query, unframed window controls, and missing Win11 Snap Layouts HTMAXBUTTON
+  - `DEF-015` (`P0`, Law 70, `WEBVIEW2_SNAP_APP_REGION_HTTRANSPARENT_TRAP`): WebView2 Snap Layouts broken by app-region drag and HTTRANSPARENT child subclassing
+  - `DEF-016` (`P0`, Law 70, `WEBVIEW2_STARTUP_PLACEMENT_CLIENT_SYNC_VIOLATION`): Frameless WebView2 startup off-screen shift, DPI overflow, and bottom white strip
+  - `DEF-017` (`P0`, Law 76, `MOBILE_SCROLL_VIEWPORT_CRUSHED_VIOLATION+DARK_THEME_LOW_CONTRAST_BRAND_OR_CONTROL_VIOLATION`): Mobile scrollable vertical list crushed below 50% viewport by sticky chrome, dark-mode invisible brand title, and white checkboxes
+  - `DEF-018` (`P0`, Law 76 + Q30 Eternity (K22/K23/K28/K57-K60), `UNIVERSAL_ART_16_OF_16_PIXEL_RULER_MISSING`): Logos, covers, sprites, patterns and fonts shipped outside game localizations without 16/16 Art Director & pixel-ruler verification
+  - `DEF-019` (`P0`, Law 70, `WEBVIEW2_RESIZED_REENTRANT_WM_SIZE_FREEZE_TRAP`): Re-entrant WM_SIZE / SWP_FRAMECHANGED inside tao WindowEvent::Resized freezes WebView2 app hidden at 100% CPU
+  - `DEF-020` (`P0`, G-ZERO-REPEAT-ERRORS, `CHECK-ANDROID-CFG-PARITY`): Platform-gated cfg(target_os = android) struct-field drift
+  - `DEF-021` (`P0`, Law 77, `MISSING_F11_FULLSCREEN_HOTKEY_VIOLATION+MISSING_KEYBOARD_HOTKEY_SUPPORT_VIOLATION`): Missing full keyboard hotkey support or broken F11 fullscreen toggle/restore
+  - `DEF-022` (`P0`, Law 60 + Law 75 + Law 76, `SIDEBAR_TOGGLE_NO_WIDTH_CHANGE_VIOLATION+SIDEBAR_COLLAPSE_HID_ICON_ITEMS_VIOLATION+SIDEBAR_TOGGLE_RESTORE_FAILED_VIOLATION`): Sidebar toggle button trapped narrow by icon_only_nav and hides entity/account icons on collapse
+  - `DEF-023` (`P0`, Law 78, `UNIFIED_HYPERION_AUTO_UPDATER_LAW78_VIOLATION`): Update confirm button leaves modal stuck with silent error, blocked SGW query URL, ignored API SHA-256, or missing installer update flags
+  - `DEF-024` (`P0`, Law 76, `BUTTON_CHILD_OVERFLOW_VIOLATION`): Button or sidebar nav-item child badge/counter overflows container border at minimum width
+  - `DEF-025` (`P0`, Law 61 + Law 76 + Q31 Singularity (K71), `RUNTIME_SVG_EMOJI_WIPEOUT_RISK`): Runtime JS/i18n emoji wipeouts of Law-61 SVGs, raw Markdown in update modals, white-on-light contrast drift, and missing mobile safe-area padding
+  - `DEF-026` (`P0`, G-ZERO-REPEAT-ERRORS + Q31 Singularity (K71), `UNISOLATED_TEST_DB_OR_NONATOMIC_SAVE_VIOLATION`): Destructive tests deleting production DB rows without IS_TEST_RUN isolation, client purge wiping user progress, and non-atomic saves or Excel/JSON ACL drift
+  - `DEF-027` (`P0`, Law 76 + Q31 Singularity (K71), `WEBGL_COLDSTART_PERF_OR_MIC_PRIVACY_VIOLATION`): WebGL context destruction and synchronous texture storms, blocking cold-start large JSON loads without SWR/ETag, and unguarded localhost microphone permissions
+  - `DEF-028` (`P0`, Law 78 + Q31 Singularity (K71-K72), `EMPTY_SILENT_CATCH_VIOLATION`): Silent empty catch / except:pass blocks in code or QA tools, raw shell string interpolation, and untracked private signing keys (.pfx/.pem) on disk
+  - `DEF-029` (`P1`, Law 79, `NATIVE_UNSTYLED_RANGE_SLIDER_VIOLATION`): Native unstyled white browser range sliders leaking into dark/light STORM MONOLITH themes
+  - `DEF-030` (`P1`, Law 80, `PROPORTIONAL_MODAL_90PCT_OR_BLUR_VIOLATION`): Cramped fixed-size modal/settings dialogs or unblurred opaque backdrops failing to track 90% x 90% of main window
+  - `DEF-031` (`P1`, Law 81, `TABLE_THEME_GRID_OR_ALIGNMENT_VIOLATION`): Theme-desynced white table headers in dark themes, invisible/missing V+H cell dividers, uncentered table data columns, and ALL-CAPS/uppercase table column headers
+  - `DEF-032` (`P1`, Law 72 / Law 79, `SWITCH_VERTICAL_ALIGNMENT_VIOLATION`): Toggle switch thumb and housing vertical off-centering or border flush clip inside switch track and toggle card
+  - `DEF-033` (`P1`, Law 72 / Law 79, `BUTTON_TO_BLOCK_ZERO_GAP_VIOLATION`): Zero vertical or horizontal clearance gap between buttons/action bars and adjacent cards or blocks
+  - `DEF-034` (`P1`, Law 82, `CONTEXT_MENU_MISSING_OR_UNSTYLED_VIOLATION`): Missing or unstyled browser right-click context menus across app menus, tabs, settings, tables, and workspace
+  - `DEF-035` (`P1`, Law 83, `PLATFORM_FLAG_OR_MONOLITH_BADGE_VIOLATION`): Generic placeholder platform icons, missing real SVG language flags, or missing visible STORM MONOLITH design indicator
+- Полные правила профилактики: `F:\STORM TEAM\standards\defect_inoculation_registry.json`.
+<!-- STORM_INOCULATION_END -->
+
 ## Состав совета по профильным командам
 
 ### Команда 2: Команда продюсирования, проектного и программного менеджмента (Production, TPM & Delivery)
@@ -106,3 +150,20 @@ description: Проектный AAA-совет STORM TEAM v7.0 для STORM PS4 
 - Вызывай профильных агентов через `invoke_subagent` (`Model="flash"` для сбора фактов и аудита) или параллельно через `run_workflow`.
 - Все фокусные пути и зоны владения зафиксированы по реальным модулям проекта с нулевым пересечением AUTHOR-областей.
 - Проверяй валидность плагина командой: `python "F:\STORM TEAM\tools\storm_team_cli.py" validate --target "<PLUGIN_DIR>"`.
+
+### Расширенный пул независимых верификаторов (v8.1.0)
+- `ps4-pkg-installer-independent-pixel-screenshot-verifier` (`VERIFIER` - expanded independent QA & verification bench)
+- `ps4-pkg-installer-independent-redteam-defect-hunter` (`VERIFIER` - expanded independent QA & verification bench)
+
+### Расширенный пул независимых верификаторов (v8.1.0)
+- `ps4-pkg-installer-qa-exploratory-edge-case-tester` (`VERIFIER` - expanded independent QA & verification bench)
+- `ps4-pkg-installer-live-visual-matrix-geometry-verifier` (`VERIFIER` - expanded independent QA & verification bench)
+
+### Расширенный пул независимых верификаторов (v8.1.0)
+- `ps4-pkg-installer-independent-security-appsec-verifier` (`VERIFIER` - expanded independent QA & verification bench)
+- `ps4-pkg-installer-independent-release-veto-ombudsman` (`VERIFIER` - expanded independent QA & verification bench)
+
+### Универсальная 16/16 Арт-критика (Команда 125) и независимые верификаторы (v9.0.0)
+- `ps4-pkg-installer-master-logo-emblem-nanobanana-artist` (`VERIFIER` - expanded independent QA & verification bench)
+- `ps4-pkg-installer-independent-16-of-16-art-director-critic` (`VERIFIER` - expanded independent QA & verification bench)
+- `ps4-pkg-installer-independent-type-ruler-pattern-pixel-metrologist` (`VERIFIER` - expanded independent QA & verification bench)

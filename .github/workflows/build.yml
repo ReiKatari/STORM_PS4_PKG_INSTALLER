@@ -69,6 +69,7 @@ jobs:
         run: |
           mkdir -p "$HOME/OpenOrbis"
           curl -fsSL -o /tmp/toolchain.tar.gz https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
+          echo "3c7cd5bb593ca74fa1c13fd59f3938dc0fc07985167f7275063019e63abe4526  /tmp/toolchain.tar.gz" | sha256sum -c -
           tar -xzf /tmp/toolchain.tar.gz --strip-components=2 -C "$HOME/OpenOrbis"
           rm -f /tmp/toolchain.tar.gz
           chmod -R +x "$HOME/OpenOrbis/bin/linux"
@@ -78,16 +79,59 @@ jobs:
           echo "OO_PS4_TOOLCHAIN=$HOME/OpenOrbis" >> $GITHUB_ENV
           echo "$HOME/OpenOrbis/bin/linux" >> $GITHUB_PATH
 
+      - name: Cache GoldHEN Plugins SDK
+        id: cache-goldhen-sdk
+        uses: actions/cache@v4
+        with:
+          path: ~/GoldHEN_Plugins_SDK
+          key: goldhen-plugins-sdk-main-v2
+
+      - name: Install GoldHEN Plugins SDK
+        if: steps.cache-goldhen-sdk.outputs.cache-hit != 'true'
+        run: |
+          rm -rf "$HOME/GoldHEN_Plugins_SDK"
+          git clone --depth 1 https://github.com/GoldHEN/GoldHEN_Plugins_SDK.git "$HOME/GoldHEN_Plugins_SDK"
+          echo "GoldHEN_Plugins_SDK commit: $(git -C "$HOME/GoldHEN_Plugins_SDK" rev-parse HEAD)"
+          make -C "$HOME/GoldHEN_Plugins_SDK" PRINTF=1
+          if [ ! -f "$HOME/GoldHEN_Plugins_SDK/build/crtprx.o" ]; then
+            make -C "$HOME/GoldHEN_Plugins_SDK" crt PRINTF=1
+          fi
+          test -f "$HOME/GoldHEN_Plugins_SDK/build/crtprx.o"
+
       - name: Compile and Build PS4 PKG
         env:
           DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
         run: |
           cd "STORM PS4 PKG INSTALLER"
-          make clean || true
+          make clean
           make
           test -f "IV0000-SPPI01313_00-STORMPKGINSTALL0.pkg"
           cp "IV0000-SPPI01313_00-STORMPKGINSTALL0.pkg" "../STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}.pkg"
           (cd .. && sha256sum "STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}.pkg" | tee "SHA256SUMS.txt")
+
+      - name: Compile STORM Background PRX Plugin
+        run: |
+          echo "GoldHEN_Plugins_SDK commit: $(git -C "$HOME/GoldHEN_Plugins_SDK" rev-parse HEAD || echo unknown)"
+          make -C "STORM PS4 PKG INSTALLER/plugin" GOLDHEN_SDK="$HOME/GoldHEN_Plugins_SDK" VERSION="${{ steps.ver.outputs.version }}" clean
+          make -C "STORM PS4 PKG INSTALLER/plugin" GOLDHEN_SDK="$HOME/GoldHEN_Plugins_SDK" VERSION="${{ steps.ver.outputs.version }}"
+          PRX_PATH="STORM PS4 PKG INSTALLER/plugin/storm_bg_daemon.prx"
+          ELF_PATH="STORM PS4 PKG INSTALLER/plugin/build/storm_bg_daemon.elf"
+          test -f "$PRX_PATH"
+          PRX_SIZE=$(stat -c%s "$PRX_PATH")
+          if [ "$PRX_SIZE" -le 4096 ]; then
+            echo "ERROR: storm_bg_daemon.prx too small ($PRX_SIZE bytes)"
+            exit 1
+          fi
+          echo "PRX undefined symbols audit:"
+          set -o pipefail
+          UNDEF_SYMS=$(llvm-nm -u "$ELF_PATH")
+          printf '%s\n' "$UNDEF_SYMS"
+          if printf '%s\n' "$UNDEF_SYMS" | grep -E 'sceVideoOut|scePad'; then
+            echo "ERROR: Forbidden VideoOut/Pad symbol imported by PRX daemon"
+            exit 1
+          fi
+          cp "$PRX_PATH" "STORM_BG_DAEMON_${{ steps.ver.outputs.version }}.prx"
+          sha256sum "STORM_BG_DAEMON_${{ steps.ver.outputs.version }}.prx" | tee -a "SHA256SUMS.txt"
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
@@ -95,6 +139,7 @@ jobs:
           name: STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}
           path: |
             STORM_PS4_PKG_INSTALLER_${{ steps.ver.outputs.version }}.pkg
+            STORM_BG_DAEMON_${{ steps.ver.outputs.version }}.prx
             SHA256SUMS.txt
           if-no-files-found: error
 
@@ -120,6 +165,7 @@ jobs:
           body_path: RELEASE_NOTES.md
           files: |
             STORM_PS4_PKG_INSTALLER_${{ needs.build.outputs.version }}.pkg
+            STORM_BG_DAEMON_${{ needs.build.outputs.version }}.prx
             SHA256SUMS.txt
           draft: false
           prerelease: false

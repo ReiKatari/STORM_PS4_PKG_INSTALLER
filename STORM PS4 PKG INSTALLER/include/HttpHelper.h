@@ -32,4 +32,7 @@ int HttpHelper_GetText(const char* url, char* outBuf, int maxLen);
 bool HttpHelper_ExtractPkgInfo(const char* url, char* outContentId, int idMaxLen, 
                                 char* outTitle, int titleMaxLen, int64_t* outFileSize);
 
+// Probe reachability of a URL from PS4 (used by /api/probe_url for bidirectional Firewall/LAN diagnostics)
+bool HttpHelper_ProbeUrl(const char* url, int* outHttpCode, int* outRttMs, int* outSceErr);
+
 #endif // HTTPHELPER_H

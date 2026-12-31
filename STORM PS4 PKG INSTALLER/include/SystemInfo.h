@@ -54,3 +54,6 @@ bool SystemInfo_HasDoubleSpace(uint64_t requiredBytes);
 
 // Check if console has enough space for package download
 bool SystemInfo_CheckHasEnoughSpace(uint64_t requiredBytes, uint64_t safetyMargin = 1024ULL * 1024 * 1024);
+
+// Returns true if /user or /mnt/ext0 storage metrics are readable via statvfs
+bool SystemInfo_IsStorageReadable();

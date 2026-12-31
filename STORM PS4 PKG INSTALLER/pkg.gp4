@@ -26,9 +26,8 @@
 		<file targ_path="sce_module/libc.prx" orig_path="sce_module/libc.prx" />
 		<file targ_path="sce_module/libjbc.prx" orig_path="sce_module/libjbc.prx" />
 		<file targ_path="sce_module/libSceFios2.prx" orig_path="sce_module/libSceFios2.prx" />
-		<file targ_path="assets/centurygothic.ttf" orig_path="assets/centurygothic.ttf" />
-		<file targ_path="assets/centurygothic_bold.ttf" orig_path="assets/centurygothic_bold.ttf" />
-		<file targ_path="assets/bg.png" orig_path="assets/bg.png" />	</files>
+		<file targ_path="assets/bg.png" orig_path="assets/bg.png" />
+	</files>
 	<rootdir>
 		<dir targ_name="sce_sys">
 			<dir targ_name="about" />

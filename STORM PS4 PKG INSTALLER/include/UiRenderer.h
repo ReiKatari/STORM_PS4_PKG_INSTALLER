@@ -19,7 +19,7 @@ struct CatalogEntry {
     char titleId[24];
     char category[16];
     uint64_t size;
-    char url[512];
+    char url[2048];
 };
 
 struct UiFonts {
@@ -29,9 +29,20 @@ struct UiFonts {
     Font* small;
 };
 
+#define STORM_THEME_COUNT 13
+#define STORM_ACCENT_COUNT 13
+
 struct UiTheme {
+    int themeIndex;
+    int accentIndex;
+    bool isLight;
+    const char* name;
+    const char* accentName;
+    Color bg;
     Color header;
     Color accent;
+    Color accentBtnTop;
+    Color accentBtnBot;
     Color cyan;
     Color text;
     Color muted;
@@ -41,6 +52,21 @@ struct UiTheme {
     Color rowBg;
     Color rowSel;
     Color track;
+    Color border;
+    Color gridV;
+    Color gridH;
+    // 11 Law-61 semantic icon colors
+    Color icoViolet;
+    Color icoIndigo;
+    Color icoSky;
+    Color icoCyan;
+    Color icoTeal;
+    Color icoEmerald;
+    Color icoLime;
+    Color icoAmber;
+    Color icoOrange;
+    Color icoRose;
+    Color icoPink;
 };
 
 struct UiRenderState {
@@ -63,6 +89,9 @@ struct UiRenderState {
     const char* ipAddr;
     int primaryPort;
     bool serverRunning;
+    bool daemonAttached;
+    int activeBgftCount;
+    const char* lastSenderIp;
     int activeTab;
     const int* selectedRows;
     const int* scrollOffsets;
@@ -73,8 +102,11 @@ struct UiRenderState {
     bool showFullscreenIcon;
 };
 
+UiTheme UiRenderer_GetTheme(int themeIndex, int accentIndex);
 UiTheme UiRenderer_GetDefaultTheme();
-uint32_t* UiRenderer_BuildPrebakedBackground(PNG* bgPng);
+const char* UiRenderer_GetThemeId(int themeIndex);
+int UiRenderer_FindThemeIndex(const char* idOrName);
+uint32_t* UiRenderer_BuildPrebakedBackground(PNG* bgPng, const UiTheme* theme);
 void UiRenderer_FormatSizeCompact(uint64_t bytes, char* out, size_t outSize);
 void UiRenderer_RenderFrame(
     Scene2D* scene,

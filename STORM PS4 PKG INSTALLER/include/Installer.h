@@ -16,6 +16,9 @@ struct InstallTask {
     char category[8];
     char titleId[16];
     uint64_t totalSize;
+    uint32_t speedBytesPerSec;
+    int32_t etaSeconds;
+    int errorCode;
 };
 
 struct AppInfo {
@@ -32,26 +35,35 @@ class Installer {
 private:
     int userId;
     bool initialized;
+    bool ownUserService;
+    bool ownBgft;
+    bool m_monitorMode;
+    void* bgftHeapPtr;
     int activeTaskIds[MAX_TASKS];
     int reservedTaskIds[MAX_TASKS];
     bool taskCancelled[MAX_TASKS];
-    char taskTitles[MAX_TASKS][64];
+    char taskTitles[MAX_TASKS][128];
     char taskTitleIds[MAX_TASKS][16];
+    char taskContentIds[MAX_TASKS][48];
     char taskIcons[MAX_TASKS][256];
     char taskCategories[MAX_TASKS][8];
     char* taskUrls[MAX_TASKS];
     uint64_t taskTotalSizes[MAX_TASKS];
+    int taskErrorCodes[MAX_TASKS];
 
     int activeTaskCount;
     int lastError;
     int moduleLoadResult;
     int jbcResult;
     pthread_mutex_t mutex;
+    static pthread_mutex_t s_bgftMutex;
 
     int RegisterTask(int taskId, const char* title, const char* titleId, const char* iconPath, uint64_t totalSize, const char* category, const char* url);
     int ResolveSlotIndexLocked(int anyTaskId);
     int ResolveRealTaskId(int anyTaskId);
     void RemoveSlotLocked(int taskId);
+    void SavePersistedTasksLocked();
+    void LoadPersistedTasks();
 
 public:
     Installer();
@@ -59,6 +71,7 @@ public:
 
     bool Init();
     void Term();
+    void SetMonitorMode(bool enabled);
 
     // Synchronous install (kept for direct callers)
     int Install(const char* url, const char* title, uint64_t senderSize = 0, bool overwrite = false);
@@ -85,6 +98,7 @@ public:
 
     int GetTasks(InstallTask* outTasks, int maxTasks);
     bool GetTaskProgress(int taskId, InstallTask* outTask);
+    void ReloadPersistedTasks();
 
     // Uninstall API
     int UninstallGame(const char* titleId);

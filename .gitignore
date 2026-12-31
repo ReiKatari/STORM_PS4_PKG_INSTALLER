@@ -1,5 +1,6 @@
 # Release binaries & build outputs
 Files/
+WORK/
 *.pkg
 *.elf
 *.oelf

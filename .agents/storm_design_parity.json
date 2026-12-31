@@ -1,9 +1,17 @@
-{
+﻿{
   "schema": "storm.design.parity/1",
-  "design_system_version": "2.0.0",
-  "approved_preset": "STORM HYPER VELVET",
-  "manifest_sha256": "97267669fb5d3756267ebf28a42e7aba54cba6fb1be85edda507b8271355e387",
+  "project": "STORM PS4 PKG INSTALLER",
+  "design_system_version": "4.0.0",
+  "approved_preset": "STORM MONOLITH",
+  "legacy_predecessor_preset": "STORM HYPERION 2026",
+  "manifest_sha256": "e7b545922c0adf8b4824b815639874b564602c267b0fac8ca9db34b835baf38a",
   "rust_migration_status": "current_stack_active",
   "storm_team_plugin": "storm-team-ps4-pkg-installer",
-  "storm_team_version": "7.0.0"
+  "storm_team_version": "9.1.0",
+  "reference_css": "F:\\STORM TEAM\\standards\\storm_monolith.css",
+  "reference_js": "F:\\STORM TEAM\\standards\\storm_monolith.js",
+  "reference_html": "F:\\STORM TEAM\\standards\\storm_monolith_reference.html",
+  "reference_velvet_css": "F:\\STORM TEAM\\standards\\storm_hyper_velvet.css",
+  "reference_icon_grid_js": "F:\\STORM TEAM\\standards\\storm_uniform_icon_grid.js",
+  "ecosystem_profile_sync": true
 }

@@ -1,6 +1,7 @@
 # Package metadata
 TITLE       := STORM PS4 PKG INSTALLER
-VERSION     := 2.1.4
+VERSION     := 2.2.0
+SFO_VER     := 02.20
 TITLE_ID    := SPPI01313
 CONTENT_ID  := IV0000-SPPI01313_00-STORMPKGINSTALL0
 
@@ -10,10 +11,10 @@ TOOLCHAIN   := $(OO_PS4_TOOLCHAIN)
 PROJDIR     := storm
 INTDIR      := STORM_PKG/x64/Debug
 
-CPPFILES    := source/minimal_main.cpp source/UiRenderer.cpp source/Localization.cpp source/SystemInfo.cpp source/Graphics.cpp source/Installer.cpp source/HttpHelper.cpp source/WebServer.cpp source/JsonHelper.cpp source/ThreadHelper.cpp source/libjbc.cpp source/PkgUtils.cpp
+CPPFILES    := source/minimal_main.cpp source/UiRenderer.cpp source/Localization.cpp source/SystemInfo.cpp source/Graphics.cpp source/Installer.cpp source/HttpHelper.cpp source/WebServer.cpp source/ThreadHelper.cpp source/libjbc.cpp source/PkgUtils.cpp
 OBJS        := $(patsubst source/%.cpp, $(INTDIR)/%.o, $(CPPFILES))
 
-CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -O2 -funwind-tables -c -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include
+CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -DAPP_VERSION=\"$(VERSION)\" -funwind-tables -c -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include
 CXXFLAGS    := $(CFLAGS) -isystem $(TOOLCHAIN)/include/c++/v1
 LINK_SCRIPT := $(if $(wildcard $(TOOLCHAIN)/link.x),$(TOOLCHAIN)/link.x,link.x)
 LDFLAGS     := -m elf_x86_64 -pie --script $(LINK_SCRIPT) --eh-frame-hdr -L$(TOOLCHAIN)/lib $(LIBS) $(TOOLCHAIN)/lib/crt1.o
@@ -40,7 +41,7 @@ $(CONTENT_ID).pkg: eboot.bin sce_sys/param.sfo pkg.gp4
 sce_sys/param.sfo: Makefile
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_new $@
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ APP_TYPE --type Integer --maxsize 4 --value 1
-	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ APP_VER --type Utf8 --maxsize 8 --value '$(VERSION)'
+	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ APP_VER --type Utf8 --maxsize 8 --value '$(SFO_VER)'
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ ATTRIBUTE --type Integer --maxsize 4 --value 1
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ CATEGORY --type Utf8 --maxsize 4 --value 'gd'
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ CONTENT_ID --type Utf8 --maxsize 48 --value '$(CONTENT_ID)'
@@ -48,7 +49,7 @@ sce_sys/param.sfo: Makefile
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ SYSTEM_VER --type Integer --maxsize 4 --value 0
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ TITLE --type Utf8 --maxsize 128 --value '$(TITLE)'
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ TITLE_ID --type Utf8 --maxsize 12 --value '$(TITLE_ID)'
-	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ VERSION --type Utf8 --maxsize 8 --value '$(VERSION)'
+	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ VERSION --type Utf8 --maxsize 8 --value '$(SFO_VER)'
 
 eboot.bin: $(INTDIR) $(OBJS)
 	$(LD) $(OBJS) -o $(INTDIR)/$(PROJDIR).elf $(LDFLAGS)

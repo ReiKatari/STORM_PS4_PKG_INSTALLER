@@ -1,15 +1,16 @@
-// libjbc.h - PS4 Jailbreak Library Header
-// Dynamic loading version - functions loaded from libjbc.prx at runtime
+// libjbc.h - PS4 Jailbreak & Sandbox Escape Helper
+// Supports firmware-agnostic GoldHEN SDK syscall 500 (FW 5.05-14.05+) with legacy libjbc.prx fallback
 #pragma once
 
 #include <stdint.h>
+#include <stdbool.h>
 #include <orbis/libkernel.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// Credential structure for jailbreak
+// Legacy libjbc credential structure
 struct jbc_cred {
     uint64_t uid;
     uint64_t rgid;
@@ -34,8 +35,22 @@ extern jbc_get_cred_t jbc_get_cred;
 extern jbc_jailbreak_cred_t jbc_jailbreak_cred;
 extern jbc_set_cred_t jbc_set_cred;
 
-// Initialize libjbc (loads the module and resolves symbols)
+// Initialize legacy libjbc.prx (loads the module and resolves symbols)
 int jbc_init();
+
+// Escape PS4 sandbox: tries GoldHEN syscall 500 first (works on FW 5.05-12.52-14.05+),
+// then falls back to legacy libjbc.prx on non-GoldHEN environments.
+// Returns 0 on success, negative error code if sandboxed.
+int jbc_escape_sandbox();
+
+// Cleanly restore original process credentials before exit (no-op if not elevated).
+void jbc_restore_sandbox();
+
+// Returns true if real root filesystem (/user/appmeta or /user) is accessible.
+bool jbc_is_sandbox_escaped();
+
+// Returns human-readable method: "goldhen_sdk", "libjbc", "pre_escaped", or "sandboxed".
+const char* jbc_get_method();
 
 #ifdef __cplusplus
 }

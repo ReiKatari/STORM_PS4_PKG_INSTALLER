@@ -6,10 +6,131 @@
 #include <dlfcn.h>
 #include <dirent.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <limits.h>
+#include <pthread.h>
 #include <orbis/libkernel.h>
+
+// Shared deduplicated STORM PS4 PKG INSTALLER helpers (declared in Common.h)
+struct StormNotifyReq {
+    int type;
+    int unk0;
+    int targetId;
+    char message[1024];
+    char uri[1024];
+    char unk1[1024];
+};
+
+extern "C" void Storm_ShowNotification(const char* text) {
+    if (!text) return;
+    StormNotifyReq req;
+    memset(&req, 0, sizeof(req));
+    req.type = 0;
+    req.targetId = -1;
+    strncpy(req.message, text, sizeof(req.message) - 1);
+    sceKernelSendNotificationRequest(0, (OrbisNotificationRequest*)&req, sizeof(req), 0);
+    Log("NOTIFY: %s", text);
+}
+
+extern "C" void Storm_JsonEscape(const char* src, char* dst, size_t dstSize) {
+    if (!dst || dstSize == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t o = 0;
+    for (size_t i = 0; src[i] != '\0' && o + 2 < dstSize; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '"' || c == '\\') {
+            dst[o++] = '\\';
+            dst[o++] = (char)c;
+        } else if (c == '\n' || c == '\r' || c == '\t') {
+            dst[o++] = ' ';
+        } else if (c >= 0x20) {
+            dst[o++] = (char)c;
+        }
+    }
+    dst[o] = '\0';
+}
+
+extern "C" void Storm_AppendSnprintf(char* buf, size_t cap, int* pos, const char* fmt, ...) {
+    if (!buf || !pos || cap == 0 || *pos < 0 || (size_t)(*pos) >= cap - 1) return;
+    size_t rem = cap - (size_t)(*pos);
+    va_list args;
+    va_start(args, fmt);
+    int n = vsnprintf(buf + *pos, rem, fmt, args);
+    va_end(args);
+    if (n <= 0) return;
+    if ((size_t)n >= rem) {
+        *pos = (int)(cap - 1);
+    } else {
+        *pos += n;
+    }
+}
+
+extern "C" void Storm_SanitizeTitle(char* str) {
+    if (!str) return;
+    size_t len = strlen(str);
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)str[i];
+        if (c < 32 && c != 0) str[i] = ' ';
+    }
+    while (len > 0 && str[len - 1] == ' ') {
+        str[--len] = '\0';
+    }
+}
+
+extern "C" void Storm_SanitizeTitleCopy(const char* src, char* dst, size_t dstSize) {
+    if (!dst || dstSize == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t i = 0;
+    for (; src[i] != '\0' && i + 1 < dstSize; i++) {
+        unsigned char c = (unsigned char)src[i];
+        dst[i] = (c < 32) ? ' ' : (char)c;
+    }
+    dst[i] = '\0';
+    Storm_SanitizeTitle(dst);
+}
+
+extern "C" bool Storm_IsValidTitleId(const char* tid) {
+    if (!tid) return false;
+    size_t len = strlen(tid);
+    if (len < 4 || len > 15) return false;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)tid[i];
+        if (!(isalnum(c) || c == '_' || c == '-')) return false;
+    }
+    return true;
+}
+
+extern "C" bool Storm_IsValidContentId(const char* cid) {
+    if (!cid) return false;
+    size_t len = strlen(cid);
+    if (len < 1 || len > 47) return false;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)cid[i];
+        if (!(isalnum(c) || c == '_' || c == '-')) return false;
+    }
+    return true;
+}
+
+extern "C" bool Storm_IsValidHttpUrl(const char* url) {
+    if (!url) return false;
+    size_t len = strlen(url);
+    if (len < 8 || len > 2040) return false;
+    bool isHttp = (strncasecmp(url, "http://", 7) == 0);
+    bool isHttps = (strncasecmp(url, "https://", 8) == 0);
+    if (!isHttp && !isHttps) return false;
+    size_t prefixLen = isHttps ? 8u : 7u;
+    if (len <= prefixLen || url[prefixLen] == '/' || url[prefixLen] == ' ') return false;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)url[i];
+        if (c < 0x20 || c == 0x7F) return false;
+    }
+    return true;
+}
+
+static pthread_mutex_t s_sysInfoMutex = PTHREAD_MUTEX_INITIALIZER;
 
 // Uses SDK OrbisKernelSwVersion (Size, VersionString, Version) from <orbis/libkernel.h>
 
@@ -101,10 +222,23 @@ static bool FormatBcdVersion(uint32_t ver, char* out, size_t outLen) {
     return false;
 }
 
+typedef int64_t (*storm_orbis_syscall_t)(int64_t, ...);
+
 static void DetectHenInfo(SystemModelInfo* info) {
     info->isGoldHen = false;
     strncpy(info->henName, "HEN", sizeof(info->henName) - 1);
     strncpy(info->henVersion, "Active", sizeof(info->henVersion) - 1);
+
+    int64_t ghSdkVer = -1;
+    storm_orbis_syscall_t fnSyscall = (storm_orbis_syscall_t)ResolveLibKernelSym("syscall");
+    if (fnSyscall) {
+        int64_t ver = fnSyscall(500, 0, 0, 0); // GOLDHEN_SDK_CMD_VERSION = 0
+        if (ver >= 0x100 && ver < 0x1000000) {
+            ghSdkVer = ver;
+            info->isGoldHen = true;
+            strncpy(info->henName, "GoldHEN", sizeof(info->henName) - 1);
+        }
+    }
 
     DIR* d = opendir("/data/GoldHEN");
     if (d) {
@@ -133,17 +267,47 @@ static void DetectHenInfo(SystemModelInfo* info) {
             }
             fclose(f);
         }
-        if (strcmp(info->henVersion, "Active") == 0) {
+    }
+
+    if (info->isGoldHen && strcmp(info->henVersion, "Active") == 0) {
+        if (ghSdkVer >= 0x100) {
+            snprintf(info->henVersion, sizeof(info->henVersion), "SDK 0x%llX", (unsigned long long)ghSdkVer);
+        } else {
             strncpy(info->henVersion, "2.4+", sizeof(info->henVersion) - 1);
         }
     }
 }
 
+static void* ResolveStatvfsSym() {
+    void* sym = dlsym(RTLD_DEFAULT, "statvfs");
+    if (sym) return sym;
+    const char* mods[] = {
+        "/system/common/lib/libScePosix.sprx",
+        "/system/common/lib/libSceLibcInternal.sprx",
+        "/app0/sce_module/libc.prx",
+        "/system/common/lib/libkernel.sprx",
+        NULL
+    };
+    for (int i = 0; mods[i] != NULL; i++) {
+        int h = sceKernelLoadStartModule(mods[i], 0, NULL, 0, NULL, NULL);
+        if (h >= 0 && sceKernelDlsym(h, "statvfs", &sym) == 0 && sym) {
+            Log("SystemInfo: resolved statvfs from %s", mods[i]);
+            return sym;
+        }
+    }
+    Log("SystemInfo: statvfs symbol unavailable across runtime modules");
+    return NULL;
+}
+
 void SystemInfo_Init() {
-    if (s_modelInfoInited) return;
+    pthread_mutex_lock(&s_sysInfoMutex);
+    if (s_modelInfoInited) {
+        pthread_mutex_unlock(&s_sysInfoMutex);
+        return;
+    }
     memset(&s_modelInfo, 0, sizeof(s_modelInfo));
 
-    s_pfnStatvfs = (statvfs_t)ResolveLibKernelSym("statvfs");
+    s_pfnStatvfs = (statvfs_t)ResolveStatvfsSym();
 
     // 1. Detect PS4 Model (PS4 Pro / Neo vs Standard PS4)
     sceKernelIsNeoMode_t fnIsNeo = (sceKernelIsNeoMode_t)ResolveLibKernelSym("sceKernelIsNeoMode");
@@ -202,41 +366,48 @@ void SystemInfo_Init() {
     s_modelInfo.cpuTempC = -1;
     s_modelInfo.socTempC = -1;
     s_modelInfoInited = true;
+    pthread_mutex_unlock(&s_sysInfoMutex);
 
     int cpuT = -1, socT = -1;
     SystemInfo_GetTemperatures(&cpuT, &socT);
 
     Log("SystemInfo: Model=%s, FW=%s, HEN=%s %s, CPU=%dC, SoC=%dC",
         s_modelInfo.modelName, s_modelInfo.firmwareStr, s_modelInfo.henName, s_modelInfo.henVersion,
-        s_modelInfo.cpuTempC, s_modelInfo.socTempC);
+        cpuT, socT);
 }
 
 const SystemModelInfo* SystemInfo_Get() {
-    if (!s_modelInfoInited) SystemInfo_Init();
+    SystemInfo_Init();
     return &s_modelInfo;
 }
 
 bool SystemInfo_GetTemperatures(int* outCpuC, int* outSocC) {
-    if (!s_modelInfoInited) SystemInfo_Init();
+    SystemInfo_Init();
+    pthread_mutex_lock(&s_sysInfoMutex);
     ResolveTemperatureSymbols();
+    sceKernelGetCpuTemperature_t fnCpu = s_pfnCpuTemp;
+    sceKernelGetSocSensorTemperature_t fnSoc = s_pfnSocTemp;
+    pthread_mutex_unlock(&s_sysInfoMutex);
 
     int cpuC = -1;
     int socC = -1;
-    if (s_pfnCpuTemp) {
+    if (fnCpu) {
         int val = -1;
-        if (s_pfnCpuTemp(&val) == 0 && val > 0 && val < 130) {
+        if (fnCpu(&val) == 0 && val > 0 && val < 130) {
             cpuC = val;
         }
     }
-    if (s_pfnSocTemp) {
+    if (fnSoc) {
         int val = -1;
-        if (s_pfnSocTemp(0, &val) == 0 && val > 0 && val < 130) {
+        if (fnSoc(0, &val) == 0 && val > 0 && val < 130) {
             socC = val;
         }
     }
 
+    pthread_mutex_lock(&s_sysInfoMutex);
     s_modelInfo.cpuTempC = cpuC;
     s_modelInfo.socTempC = socC;
+    pthread_mutex_unlock(&s_sysInfoMutex);
     if (outCpuC) *outCpuC = cpuC;
     if (outSocC) *outSocC = socC;
     return (cpuC >= 0 || socC >= 0);
@@ -254,17 +425,21 @@ bool SystemInfo_GetStorage(const char* path, StorageInfo* outInfo) {
     else if (strstr(path, "usb1")) strncpy(outInfo->id, "usb1", sizeof(outInfo->id) - 1);
     else strncpy(outInfo->id, "vol", sizeof(outInfo->id) - 1);
 
-    if (!s_modelInfoInited) SystemInfo_Init();
+    SystemInfo_Init();
+    pthread_mutex_lock(&s_sysInfoMutex);
+    statvfs_t fnStatvfs = s_pfnStatvfs;
+    pthread_mutex_unlock(&s_sysInfoMutex);
 
-    if (s_pfnStatvfs) {
+    if (fnStatvfs) {
         struct statvfs vfs;
         memset(&vfs, 0, sizeof(vfs));
-        if (s_pfnStatvfs(path, &vfs) == 0 && vfs.f_blocks > 0) {
+        if (fnStatvfs(path, &vfs) == 0 && vfs.f_blocks > 0) {
             uint64_t blockSize = vfs.f_frsize ? (uint64_t)vfs.f_frsize : (uint64_t)vfs.f_bsize;
             if (blockSize > 0) {
                 outInfo->available = true;
                 outInfo->totalBytes = (uint64_t)vfs.f_blocks * blockSize;
                 outInfo->freeBytes = (uint64_t)vfs.f_bavail * blockSize;
+                if (outInfo->freeBytes > outInfo->totalBytes) outInfo->freeBytes = outInfo->totalBytes;
                 outInfo->usedBytes = outInfo->totalBytes > outInfo->freeBytes
                     ? (outInfo->totalBytes - outInfo->freeBytes) : 0;
             }
@@ -278,7 +453,10 @@ bool SystemInfo_GetStorage(const char* path, StorageInfo* outInfo) {
     outInfo->totalGB = (float)outInfo->totalBytes / (1024.0f * 1024.0f * 1024.0f);
     outInfo->freeGB = (float)outInfo->freeBytes / (1024.0f * 1024.0f * 1024.0f);
     outInfo->usedGB = (float)outInfo->usedBytes / (1024.0f * 1024.0f * 1024.0f);
-    outInfo->percentUsed = (int)((outInfo->usedBytes * 100ULL) / outInfo->totalBytes);
+    int pct = (int)((outInfo->usedBytes * 100ULL) / outInfo->totalBytes);
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    outInfo->percentUsed = pct;
     outInfo->isLowSpace = (outInfo->freeBytes < 15ULL * 1024 * 1024 * 1024);
     return true;
 }
@@ -304,31 +482,52 @@ const char* SystemInfo_GetDefaultInstallVolume() {
     return "/user";
 }
 
+bool SystemInfo_IsStorageReadable() {
+    StorageInfo info;
+    if (SystemInfo_GetStorage("/user", &info) && info.available && info.totalBytes > 0) return true;
+    StorageInfo ext;
+    if (SystemInfo_GetStorage("/mnt/ext0", &ext) && ext.available && ext.totalBytes > 0) return true;
+    return false;
+}
+
 bool SystemInfo_HasDoubleSpace(uint64_t requiredBytes) {
     if (requiredBytes == 0) return true;
     if (requiredBytes > (UINT64_MAX / 2ULL)) return false;
     uint64_t needed = requiredBytes * 2ULL;
 
     StorageInfo info;
-    if (SystemInfo_GetStorage("/user", &info) && info.available && info.freeBytes >= needed) {
+    bool userAvail = (SystemInfo_GetStorage("/user", &info) && info.available && info.totalBytes > 0);
+    if (userAvail && info.freeBytes >= needed) {
         return true;
     }
     StorageInfo ext;
-    if (SystemInfo_GetStorage("/mnt/ext0", &ext) && ext.available && ext.freeBytes >= needed) {
+    bool extAvail = (SystemInfo_GetStorage("/mnt/ext0", &ext) && ext.available && ext.totalBytes > 0);
+    if (extAvail && ext.freeBytes >= needed) {
         return true;
     }
+    // If OS storage metrics are unreadable (e.g. sandboxed), do not emit false low-space warnings
+    if (!userAvail && !extAvail) return true;
     return false;
 }
 
 bool SystemInfo_CheckHasEnoughSpace(uint64_t requiredBytes, uint64_t safetyMargin) {
+    if (requiredBytes == 0) return true;
     StorageInfo info;
-    if (SystemInfo_GetStorage("/user", &info) && info.available && info.freeBytes > safetyMargin) {
+    bool userAvail = (SystemInfo_GetStorage("/user", &info) && info.available && info.totalBytes > 0);
+    if (userAvail && info.freeBytes > safetyMargin) {
         if ((info.freeBytes - safetyMargin) >= requiredBytes) return true;
     }
 
     StorageInfo ext;
-    if (SystemInfo_GetStorage("/mnt/ext0", &ext) && ext.available && ext.freeBytes > safetyMargin) {
+    bool extAvail = (SystemInfo_GetStorage("/mnt/ext0", &ext) && ext.available && ext.totalBytes > 0);
+    if (extAvail && ext.freeBytes > safetyMargin) {
         if ((ext.freeBytes - safetyMargin) >= requiredBytes) return true;
+    }
+    // Fail-open when neither /user nor /mnt/ext0 statvfs is readable: let BGFT enforce real disk space
+    // instead of blocking every /api/install with false 0x80990001!
+    if (!userAvail && !extAvail) {
+        Log("SystemInfo: storage unreadable via statvfs - deferring space check to BGFT");
+        return true;
     }
     return false;
 }
