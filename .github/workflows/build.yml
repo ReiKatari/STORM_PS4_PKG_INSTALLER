@@ -84,13 +84,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/GoldHEN_Plugins_SDK
-          key: goldhen-plugins-sdk-main-v2
+          key: goldhen-plugins-sdk-bcea3c7ef01d-v3
 
       - name: Install GoldHEN Plugins SDK
         if: steps.cache-goldhen-sdk.outputs.cache-hit != 'true'
         run: |
           rm -rf "$HOME/GoldHEN_Plugins_SDK"
-          git clone --depth 1 https://github.com/GoldHEN/GoldHEN_Plugins_SDK.git "$HOME/GoldHEN_Plugins_SDK"
+          git clone https://github.com/GoldHEN/GoldHEN_Plugins_SDK.git "$HOME/GoldHEN_Plugins_SDK"
+          git -C "$HOME/GoldHEN_Plugins_SDK" checkout --detach bcea3c7ef01dac6d7f9f49ebf9e90fe66d86f5f7
           echo "GoldHEN_Plugins_SDK commit: $(git -C "$HOME/GoldHEN_Plugins_SDK" rev-parse HEAD)"
           make -C "$HOME/GoldHEN_Plugins_SDK" PRINTF=1
           if [ ! -f "$HOME/GoldHEN_Plugins_SDK/build/crtprx.o" ]; then
