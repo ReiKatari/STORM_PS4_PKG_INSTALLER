@@ -18,6 +18,7 @@
 #include <sys/stat.h>
 #include <ctype.h>
 #include <dlfcn.h>
+#include <atomic>
 
 static const char* strcasestr_custom(const char* haystack, const char* needle) {
     if (!haystack || !needle) return NULL;

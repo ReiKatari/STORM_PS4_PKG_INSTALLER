@@ -905,7 +905,7 @@ int main() {
             if (fileSize > 0 && fileSize < 20 * 1024 * 1024) {
                 uint8_t* buf = (uint8_t*)malloc((size_t)fileSize);
                 if (buf) {
-                    if (sceKernelRead(fd, buf, (size_t)fileSize) == (ssize_t)fileSize) {
+                    if ((ssize_t)sceKernelRead(fd, buf, (size_t)fileSize) == (ssize_t)fileSize) {
                         bgPng = new PNG(buf, (int)fileSize);
                         if (!bgPng || !bgPng->data) {
                             if (bgPng) delete bgPng;
