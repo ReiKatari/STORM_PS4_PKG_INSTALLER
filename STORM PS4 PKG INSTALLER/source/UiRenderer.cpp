@@ -581,28 +581,29 @@ static void DrawPrismGlyphIcon(Scene2D* scene, int x, int y, int sz, int iconKin
     scene->DrawRectangle(x + 5, y, sz - 10, 1, rimHi);
 
     if (iconKind == 0) {
-        // Queue: stacked layered package bars + active cyan dot
+        // Queue: 3 centered horizontal bars + emerald indicator dot (symmetric within 22x22)
         scene->DrawRectangle(x + 5, y + 6, sz - 10, 2, th->icoCyan);
         scene->DrawRectangle(x + 5, y + 10, sz - 10, 2, th->icoSky);
-        scene->DrawRectangle(x + 5, y + 14, sz - 12, 2, th->icoEmerald);
-        scene->DrawRectangle(x + sz - 6, y + 14, 2, 2, th->icoViolet);
+        scene->DrawRectangle(x + 5, y + 14, sz - 10, 2, th->icoEmerald);
     } else if (iconKind == 1) {
-        // USB: metallic connector housing + dual pins + amber/emerald indicator
-        int bodyW = sz - 10;
-        int bx = x + 5;
-        scene->DrawRoundedRect(bx, y + 5, bodyW, 6, 1, th->icoAmber);
-        scene->DrawRectangle(bx + 2, y + 7, 2, 2, Color(15, 23, 42, 220));
-        scene->DrawRectangle(bx + bodyW - 4, y + 7, 2, 2, Color(15, 23, 42, 220));
-        scene->DrawRoundedRect(x + 4, y + 11, sz - 8, sz - 15, 2, th->icoOrange);
-        scene->DrawRectangle(x + sz / 2 - 2, y + 13, 4, 2, th->icoEmerald);
+        // USB: centered metallic connector + dual pins + amber body + emerald LED
+        scene->DrawRoundedRect(x + 6, y + 4, sz - 12, 6, 1, th->icoAmber);
+        scene->DrawRectangle(x + 8, y + 6, 2, 2, Color(15, 23, 42, 220));
+        scene->DrawRectangle(x + sz - 10, y + 6, 2, 2, Color(15, 23, 42, 220));
+        scene->DrawRoundedRect(x + 5, y + 10, sz - 10, sz - 14, 2, th->icoOrange);
+        scene->DrawRectangle(x + (sz - 4) / 2, y + 13, 4, 2, th->icoEmerald);
     } else {
-        // Catalog: crisp 2x2 faceted tile grid in semantic crystal colors
-        int half = (sz - 11) / 2;
-        if (half < 4) half = 4;
-        scene->DrawRoundedRect(x + 4, y + 4, half, half, 1, th->icoViolet);
-        scene->DrawRoundedRect(x + 7 + half, y + 4, half, half, 1, th->icoSky);
-        scene->DrawRoundedRect(x + 4, y + 7 + half, half, half, 1, th->icoCyan);
-        scene->DrawRoundedRect(x + 7 + half, y + 7 + half, half, half, 1, th->icoEmerald);
+        // Catalog: exact symmetric 2x2 faceted crystal tiles (4+6+2+6+4 = 22)
+        int tile = (sz - 10) / 2;
+        if (tile < 4) tile = 4;
+        int x1 = x + 4;
+        int x2 = x + sz - 4 - tile;
+        int y1 = y + 4;
+        int y2 = y + sz - 4 - tile;
+        scene->DrawRoundedRect(x1, y1, tile, tile, 1, th->icoViolet);
+        scene->DrawRoundedRect(x2, y1, tile, tile, 1, th->icoSky);
+        scene->DrawRoundedRect(x1, y2, tile, tile, 1, th->icoCyan);
+        scene->DrawRoundedRect(x2, y2, tile, tile, 1, th->icoEmerald);
     }
 }
 
