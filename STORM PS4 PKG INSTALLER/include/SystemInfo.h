@@ -42,6 +42,7 @@ bool SystemInfo_GetTemperatures(int* outCpuC, int* outSocC);
 
 // Refresh and query storage info for given mount (default: "/user")
 bool SystemInfo_GetStorage(const char* path, StorageInfo* outInfo);
+bool SystemInfo_GetStorageFresh(const char* path, StorageInfo* outInfo);
 
 // Query all supported PS4 storage volumes (/user, /mnt/ext0, /mnt/usb0, /mnt/usb1)
 int SystemInfo_GetAllVolumes(StorageInfo* outVolumes, int maxVolumes);

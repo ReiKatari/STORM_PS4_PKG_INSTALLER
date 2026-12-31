@@ -12,6 +12,8 @@
 #include <ctype.h>
 #include <limits.h>
 #include <pthread.h>
+#include <signal.h>
+#include <setjmp.h>
 #include <orbis/libkernel.h>
 
 // Shared deduplicated STORM PS4 PKG INSTALLER helpers (declared in Common.h)
@@ -224,27 +226,57 @@ static bool FormatBcdVersion(uint32_t ver, char* out, size_t outLen) {
 
 typedef int64_t (*storm_orbis_syscall_t)(int64_t, ...);
 
+static sigjmp_buf s_sysSigsysJmp;
+static volatile sig_atomic_t s_sysInSigsysProbe = 0;
+
+static void SysSigsysHandler(int sig) {
+    (void)sig;
+    if (s_sysInSigsysProbe) {
+        siglongjmp(s_sysSigsysJmp, 1);
+    }
+}
+
+static int64_t ProbeGoldHenSyscallGuarded(storm_orbis_syscall_t fn) {
+    if (!fn) return -1;
+    struct sigaction saNew, saOld;
+    memset(&saNew, 0, sizeof(saNew));
+    saNew.sa_handler = SysSigsysHandler;
+    sigemptyset(&saNew.sa_mask);
+    int64_t ver = -1;
+    if (sigaction(SIGSYS, &saNew, &saOld) == 0) {
+        s_sysInSigsysProbe = 1;
+        if (sigsetjmp(s_sysSigsysJmp, 1) == 0) {
+            ver = fn(500, 0, 0, 0);
+        } else {
+            ver = -1;
+        }
+        s_sysInSigsysProbe = 0;
+        sigaction(SIGSYS, &saOld, NULL);
+    }
+    return ver;
+}
+
 static void DetectHenInfo(SystemModelInfo* info) {
     info->isGoldHen = false;
     strncpy(info->henName, "HEN", sizeof(info->henName) - 1);
     strncpy(info->henVersion, "Active", sizeof(info->henVersion) - 1);
 
     int64_t ghSdkVer = -1;
-    storm_orbis_syscall_t fnSyscall = (storm_orbis_syscall_t)ResolveLibKernelSym("syscall");
-    if (fnSyscall) {
-        int64_t ver = fnSyscall(500, 0, 0, 0); // GOLDHEN_SDK_CMD_VERSION = 0
-        if (ver >= 0x100 && ver < 0x1000000) {
-            ghSdkVer = ver;
-            info->isGoldHen = true;
-            strncpy(info->henName, "GoldHEN", sizeof(info->henName) - 1);
-        }
-    }
-
     DIR* d = opendir("/data/GoldHEN");
     if (d) {
         closedir(d);
         info->isGoldHen = true;
         strncpy(info->henName, "GoldHEN", sizeof(info->henName) - 1);
+
+        // Only probe GoldHEN syscall(500) after confirming /data/GoldHEN exists AND under SIGSYS guard
+        storm_orbis_syscall_t fnSyscall = (storm_orbis_syscall_t)ResolveLibKernelSym("syscall");
+        if (fnSyscall) {
+            int64_t ver = ProbeGoldHenSyscallGuarded(fnSyscall);
+            if (ver >= 0x100 && ver < 0x1000000) {
+                ghSdkVer = ver;
+            }
+        }
+
         FILE* f = fopen("/data/GoldHEN/config.ini", "r");
         if (f) {
             char line[128];
@@ -413,11 +445,36 @@ bool SystemInfo_GetTemperatures(int* outCpuC, int* outSocC) {
     return (cpuC >= 0 || socC >= 0);
 }
 
-bool SystemInfo_GetStorage(const char* path, StorageInfo* outInfo) {
+struct StatvfsCacheEntry {
+    char path[64];
+    uint64_t stampUs;
+    bool valid;
+    bool ok;
+    StorageInfo info;
+};
+static StatvfsCacheEntry s_vfsCache[MAX_STORAGE_VOLUMES + 2];
+
+static bool GetStorageImpl(const char* path, StorageInfo* outInfo, bool forceRefresh) {
     if (!outInfo) return false;
     memset(outInfo, 0, sizeof(StorageInfo));
 
     if (!path || strlen(path) == 0) path = "/user";
+    uint64_t nowUs = sceKernelGetProcessTime();
+    if (!forceRefresh) {
+        pthread_mutex_lock(&s_sysInfoMutex);
+        for (int i = 0; i < MAX_STORAGE_VOLUMES + 2; i++) {
+            uint64_t ttlUs = s_vfsCache[i].ok ? 4000000ULL : 500000ULL;
+            if (s_vfsCache[i].valid && strcmp(s_vfsCache[i].path, path) == 0 &&
+                nowUs >= s_vfsCache[i].stampUs && (nowUs - s_vfsCache[i].stampUs) < ttlUs) {
+                *outInfo = s_vfsCache[i].info;
+                bool ok = s_vfsCache[i].ok;
+                pthread_mutex_unlock(&s_sysInfoMutex);
+                return ok;
+            }
+        }
+        pthread_mutex_unlock(&s_sysInfoMutex);
+    }
+
     strncpy(outInfo->path, path, sizeof(outInfo->path) - 1);
     if (strcmp(path, "/user") == 0) strncpy(outInfo->id, "user", sizeof(outInfo->id) - 1);
     else if (strstr(path, "ext0")) strncpy(outInfo->id, "ext0", sizeof(outInfo->id) - 1);
@@ -446,19 +503,45 @@ bool SystemInfo_GetStorage(const char* path, StorageInfo* outInfo) {
         }
     }
 
-    if (!outInfo->available || outInfo->totalBytes == 0) {
-        return false;
+    bool ok = (outInfo->available && outInfo->totalBytes > 0);
+    if (ok) {
+        outInfo->totalGB = (float)outInfo->totalBytes / (1024.0f * 1024.0f * 1024.0f);
+        outInfo->freeGB = (float)outInfo->freeBytes / (1024.0f * 1024.0f * 1024.0f);
+        outInfo->usedGB = (float)outInfo->usedBytes / (1024.0f * 1024.0f * 1024.0f);
+        int pct = (int)((outInfo->usedBytes * 100ULL) / outInfo->totalBytes);
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+        outInfo->percentUsed = pct;
+        outInfo->isLowSpace = (outInfo->freeBytes < 15ULL * 1024 * 1024 * 1024);
     }
 
-    outInfo->totalGB = (float)outInfo->totalBytes / (1024.0f * 1024.0f * 1024.0f);
-    outInfo->freeGB = (float)outInfo->freeBytes / (1024.0f * 1024.0f * 1024.0f);
-    outInfo->usedGB = (float)outInfo->usedBytes / (1024.0f * 1024.0f * 1024.0f);
-    int pct = (int)((outInfo->usedBytes * 100ULL) / outInfo->totalBytes);
-    if (pct < 0) pct = 0;
-    if (pct > 100) pct = 100;
-    outInfo->percentUsed = pct;
-    outInfo->isLowSpace = (outInfo->freeBytes < 15ULL * 1024 * 1024 * 1024);
-    return true;
+    pthread_mutex_lock(&s_sysInfoMutex);
+    int slot = -1;
+    int oldest = 0;
+    for (int i = 0; i < MAX_STORAGE_VOLUMES + 2; i++) {
+        if (!s_vfsCache[i].valid || strcmp(s_vfsCache[i].path, path) == 0) {
+            slot = i;
+            break;
+        }
+        if (s_vfsCache[i].stampUs < s_vfsCache[oldest].stampUs) oldest = i;
+    }
+    if (slot < 0) slot = oldest;
+    strncpy(s_vfsCache[slot].path, path, sizeof(s_vfsCache[slot].path) - 1);
+    s_vfsCache[slot].path[sizeof(s_vfsCache[slot].path) - 1] = '\0';
+    s_vfsCache[slot].stampUs = nowUs;
+    s_vfsCache[slot].valid = true;
+    s_vfsCache[slot].ok = ok;
+    s_vfsCache[slot].info = *outInfo;
+    pthread_mutex_unlock(&s_sysInfoMutex);
+    return ok;
+}
+
+bool SystemInfo_GetStorage(const char* path, StorageInfo* outInfo) {
+    return GetStorageImpl(path, outInfo, false);
+}
+
+bool SystemInfo_GetStorageFresh(const char* path, StorageInfo* outInfo) {
+    return GetStorageImpl(path, outInfo, true);
 }
 
 int SystemInfo_GetAllVolumes(StorageInfo* outVolumes, int maxVolumes) {
@@ -496,12 +579,12 @@ bool SystemInfo_HasDoubleSpace(uint64_t requiredBytes) {
     uint64_t needed = requiredBytes * 2ULL;
 
     StorageInfo info;
-    bool userAvail = (SystemInfo_GetStorage("/user", &info) && info.available && info.totalBytes > 0);
+    bool userAvail = (SystemInfo_GetStorageFresh("/user", &info) && info.available && info.totalBytes > 0);
     if (userAvail && info.freeBytes >= needed) {
         return true;
     }
     StorageInfo ext;
-    bool extAvail = (SystemInfo_GetStorage("/mnt/ext0", &ext) && ext.available && ext.totalBytes > 0);
+    bool extAvail = (SystemInfo_GetStorageFresh("/mnt/ext0", &ext) && ext.available && ext.totalBytes > 0);
     if (extAvail && ext.freeBytes >= needed) {
         return true;
     }
@@ -513,13 +596,13 @@ bool SystemInfo_HasDoubleSpace(uint64_t requiredBytes) {
 bool SystemInfo_CheckHasEnoughSpace(uint64_t requiredBytes, uint64_t safetyMargin) {
     if (requiredBytes == 0) return true;
     StorageInfo info;
-    bool userAvail = (SystemInfo_GetStorage("/user", &info) && info.available && info.totalBytes > 0);
+    bool userAvail = (SystemInfo_GetStorageFresh("/user", &info) && info.available && info.totalBytes > 0);
     if (userAvail && info.freeBytes > safetyMargin) {
         if ((info.freeBytes - safetyMargin) >= requiredBytes) return true;
     }
 
     StorageInfo ext;
-    bool extAvail = (SystemInfo_GetStorage("/mnt/ext0", &ext) && ext.available && ext.totalBytes > 0);
+    bool extAvail = (SystemInfo_GetStorageFresh("/mnt/ext0", &ext) && ext.available && ext.totalBytes > 0);
     if (extAvail && ext.freeBytes > safetyMargin) {
         if ((ext.freeBytes - safetyMargin) >= requiredBytes) return true;
     }

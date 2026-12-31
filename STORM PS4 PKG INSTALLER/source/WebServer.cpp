@@ -15,7 +15,7 @@
 #include <orbis/libkernel.h>
 #include <orbis/Net.h>
 #include <sys/socket.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <unistd.h>
@@ -55,6 +55,12 @@ static pthread_mutex_t s_sockMutex = PTHREAD_MUTEX_INITIALIZER;
 
 static pthread_mutex_t s_connMutex = PTHREAD_MUTEX_INITIALIZER;
 static volatile int s_activeConns = 0;
+#ifdef STORM_PRX_DAEMON
+static int s_activeSocks[MAX_ACTIVE_CONNS] = { -1, -1, -1, -1 };
+#else
+static int s_activeSocks[MAX_ACTIVE_CONNS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+#endif
+static std::atomic<int> s_installerRefs(0);
 
 static pthread_mutex_t s_senderMutex = PTHREAD_MUTEX_INITIALIZER;
 static char s_lastSenderIp[32] = {0};
@@ -79,6 +85,7 @@ void WebServer_SetDiagState(bool hasGraphics, int graphicsError, bool firstFlipD
 
 struct ConnCtx {
     int sock;
+    int sockSlot;
     char peerIp[32];
 };
 
@@ -100,16 +107,42 @@ static void UpdateLastSender(const char* ip, int port) {
     if (!ip || !ip[0] || strcmp(ip, "0.0.0.0") == 0 || strcmp(ip, "127.0.0.1") == 0) {
         if (port > 0 && port <= 65535) {
             pthread_mutex_lock(&s_senderMutex);
+            bool changed = (s_lastSenderHttpPort != port);
             s_lastSenderHttpPort = port;
+            char savedIp[32];
+            strncpy(savedIp, s_lastSenderIp, sizeof(savedIp) - 1);
+            savedIp[sizeof(savedIp) - 1] = '\0';
+            if (changed && savedIp[0]) {
+                FILE* sf = fopen("/data/sppi_sender.ini.tmp", "w");
+                if (sf) {
+                    fprintf(sf, "ip=%s\nport=%d\n", savedIp, port);
+                    fflush(sf);
+                    fclose(sf);
+                    rename("/data/sppi_sender.ini.tmp", "/data/sppi_sender.ini");
+                }
+            }
             pthread_mutex_unlock(&s_senderMutex);
         }
         return;
     }
     pthread_mutex_lock(&s_senderMutex);
+    bool changed = (strcmp(s_lastSenderIp, ip) != 0);
     strncpy(s_lastSenderIp, ip, sizeof(s_lastSenderIp) - 1);
     s_lastSenderIp[sizeof(s_lastSenderIp) - 1] = '\0';
-    if (port > 0 && port <= 65535) {
+    if (port > 0 && port <= 65535 && s_lastSenderHttpPort != port) {
         s_lastSenderHttpPort = port;
+        changed = true;
+    }
+    int savedPort = s_lastSenderHttpPort;
+    if (changed) {
+        // Persist atomically under s_senderMutex only when IP or port changed
+        FILE* sf = fopen("/data/sppi_sender.ini.tmp", "w");
+        if (sf) {
+            fprintf(sf, "ip=%s\nport=%d\n", s_lastSenderIp, savedPort);
+            fflush(sf);
+            fclose(sf);
+            rename("/data/sppi_sender.ini.tmp", "/data/sppi_sender.ini");
+        }
     }
     pthread_mutex_unlock(&s_senderMutex);
 }
@@ -145,21 +178,58 @@ static int ExtractPortFromUrl(const char* url) {
     return 0;
 }
 
-static int ExtractQueryInt(const char* endpoint, const char* key) {
-    if (!endpoint || !key) return 0;
+static bool ExtractQueryString(const char* endpoint, const char* key, char* out, size_t outSize) {
+    if (!endpoint || !key || !out || outSize == 0) return false;
+    out[0] = '\0';
     const char* q = strchr(endpoint, '?');
-    if (!q) return 0;
+    if (!q) return false;
     q++;
     size_t klen = strlen(key);
     while (*q) {
         if (strncmp(q, key, klen) == 0 && q[klen] == '=') {
-            return atoi(q + klen + 1);
+            const char* v = q + klen + 1;
+            size_t o = 0;
+            while (*v && *v != '&' && *v != '#' && o + 1 < outSize) {
+                if (*v == '%' && isxdigit((unsigned char)v[1]) && isxdigit((unsigned char)v[2])) {
+                    char hex[3] = { v[1], v[2], 0 };
+                    char dec = (char)strtol(hex, NULL, 16);
+                    if (dec >= 0x20 && dec != 0x7F) out[o++] = dec;
+                    v += 3;
+                } else {
+                    out[o++] = (*v == '+') ? ' ' : *v;
+                    v++;
+                }
+            }
+            out[o] = '\0';
+            return o > 0;
         }
         const char* amp = strchr(q, '&');
         if (!amp) break;
         q = amp + 1;
     }
-    return 0;
+    return false;
+}
+
+static bool ExtractQueryInt(const char* endpoint, const char* key, int* outVal) {
+    if (!endpoint || !key || !outVal) return false;
+    const char* q = strchr(endpoint, '?');
+    if (!q) return false;
+    q++;
+    size_t klen = strlen(key);
+    while (*q) {
+        if (strncmp(q, key, klen) == 0 && q[klen] == '=') {
+            const char* v = q + klen + 1;
+            if (*v >= '0' && *v <= '9') {
+                *outVal = atoi(v);
+                return true;
+            }
+            return false;
+        }
+        const char* amp = strchr(q, '&');
+        if (!amp) break;
+        q = amp + 1;
+    }
+    return false;
 }
 
 static bool EnqueueInstallJob(int reservedTaskId, const char* url, const char* title, uint64_t fileSize, bool overwrite) {
@@ -281,8 +351,12 @@ static int ReadFullHttpRequest(int conn, char* buffer, int maxLen, int* outHeade
     int total = 0;
     int headerEnd = -1;
     int contentLength = -1;
+    const uint64_t deadlineUs = sceKernelGetProcessTime() + 8000000ULL;
 
     while (total < maxLen - 1) {
+        if (sceKernelGetProcessTime() >= deadlineUs) {
+            return -408;
+        }
         ssize_t n = read(conn, buffer + total, (size_t)(maxLen - 1 - total));
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
@@ -410,21 +484,39 @@ static bool ExtractJsonString(const char* json, const char* key, char* out, int 
 static void ExtractUrl(const char* json, char* outUrl, int maxLen) {
     if (ExtractJsonString(json, "url", outUrl, maxLen)) return;
     outUrl[0] = '\0';
-    const char* urlStart = strstr(json, "http");
-    if (!urlStart) return;
-    int i = 0;
-    while (urlStart[i] && urlStart[i] != '"' && urlStart[i] != '}' && urlStart[i] != ']' && urlStart[i] != ' ' && i < maxLen - 1) {
-        outUrl[i] = urlStart[i];
-        i++;
+    // RPI compatibility: parse first entry of "packages": ["http://..."] array with full JSON unescape and overflow rejection
+    const char* pkgs = FindJsonKeyValue(json, "packages");
+    if (pkgs && *pkgs == '[') {
+        const char* p = pkgs + 1;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (*p == '"') {
+            p++;
+            int i = 0;
+            while (*p && *p != '"') {
+                if (i >= maxLen - 1) {
+                    outUrl[0] = '\0';
+                    return;
+                }
+                if (*p == '\\' && p[1] == '/') { outUrl[i++] = '/'; p += 2; }
+                else if (*p == '\\' && p[1] == '"') { outUrl[i++] = '"'; p += 2; }
+                else if (*p == '\\' && p[1] == '\\') { outUrl[i++] = '\\'; p += 2; }
+                else if (*p == '\\' && p[1] == 'u' &&
+                         isxdigit((unsigned char)p[2]) && isxdigit((unsigned char)p[3]) &&
+                         isxdigit((unsigned char)p[4]) && isxdigit((unsigned char)p[5])) {
+                    char hex[5] = { p[2], p[3], p[4], p[5], '\0' };
+                    unsigned int cp = (unsigned int)strtoul(hex, NULL, 16);
+                    if (cp >= 0x20 && cp < 0x80) outUrl[i++] = (char)cp;
+                    p += 6;
+                } else if (*p == '\\' && p[1] != '\0') { outUrl[i++] = p[1]; p += 2; }
+                else { outUrl[i++] = *p++; }
+            }
+            if (*p != '"') {
+                outUrl[0] = '\0';
+                return;
+            }
+            outUrl[i] = '\0';
+        }
     }
-    outUrl[i] = '\0';
-    char* src = outUrl;
-    char* dst = outUrl;
-    while (*src) {
-        if (*src == '\\' && *(src + 1) == '/') src++;
-        *dst++ = *src++;
-    }
-    *dst = '\0';
 }
 
 static uint64_t ExtractJsonLong(const char* json, const char* key) {
@@ -526,6 +618,29 @@ static void BuildDiscoverJson(char* out, size_t outSize) {
     bool rpiAct = s_rpiActive.load(std::memory_order_acquire);
     bool pkgFlowAct = s_pkgFlowActive.load(std::memory_order_acquire);
 
+    char escHenVer[64];
+    Storm_JsonEscape(sys->henVersion, escHenVer, sizeof(escHenVer));
+    if (outSize <= 1420) {
+        // Compact UDP beacon reply guaranteed to fit safely inside a single Ethernet MTU (< 1400 B)
+        snprintf(out, outSize,
+            "{\"status\":\"ok\",\"app\":\"STORM PS4 PKG INSTALLER\",\"service\":\"PackegeFlowService\","
+            "\"version\":\"" APP_VERSION "\",\"ip\":\"%s\",\"daemon\":%s,\"mode\":\"%s\","
+            "\"ports\":{\"storm\":%d,\"rpi\":%d,\"pkgflow\":%d,\"ftp\":2121,\"discovery_udp\":%d},"
+            "\"ports_active\":{\"storm\":%s,\"rpi\":%s,\"pkgflow\":%s},"
+            "\"model\":\"%s\",\"family\":\"%s\",\"firmware\":\"%s\","
+            "\"hen\":\"%s\",\"hen_version\":\"%s\",\"lang\":\"%s\","
+            "\"cpuTempC\":%d,\"socTempC\":%d,\"defaultVolume\":\"%s\","
+            "\"storage\":{\"totalBytes\":%llu,\"freeBytes\":%llu}}\n",
+            ipCopy, daemonMode ? "true" : "false", daemonMode ? "prx" : "app",
+            s_primaryPort, s_rpiPort, s_pkgFlowPort, s_discoveryPort,
+            primaryAct ? "true" : "false", rpiAct ? "true" : "false", pkgFlowAct ? "true" : "false",
+            sys->modelName, sys->isNeo ? "Pro" : "Base", sys->firmwareStr,
+            sys->henName, escHenVer, Localization_GetLanguageCode(),
+            cpuTempC, socTempC, defaultVol,
+            (unsigned long long)userTotal, (unsigned long long)userFree);
+        return;
+    }
+
     snprintf(out, outSize,
         "{\"status\":\"ok\",\"app\":\"STORM PS4 PKG INSTALLER\",\"service\":\"PackegeFlowService\","
         "\"version\":\"" APP_VERSION "\",\"ip\":\"%s\","
@@ -544,7 +659,7 @@ static void BuildDiscoverJson(char* out, size_t outSize) {
         rpiAct ? "true" : "false",
         pkgFlowAct ? "true" : "false",
         sys->modelName, sys->isNeo ? "PS4 Pro" : "PS4", sys->firmwareStr,
-        sys->henName, sys->henVersion, Localization_GetLanguageCode(),
+        sys->henName, escHenVer, Localization_GetLanguageCode(),
         cpuTempC, socTempC, defaultVol,
         diagGfx ? "true" : "false", diagGfxErr, diagFlip ? "true" : "false", (unsigned int)diagFrames, diagSplash,
         instInit ? "true" : "false", instErr, jbc_get_method(), sandboxed ? "true" : "false", storageOk ? "true" : "false",
@@ -692,10 +807,14 @@ static bool IsBlockedInstallTargetUrl(const char* url) {
     if (host[0] == '\0') return true;
     if (strcasecmp(host, "localhost") == 0) return true;
     if (strcmp(host, "::1") == 0 || strcasecmp(host, "0:0:0:0:0:0:0:1") == 0) return true;
-    if (strcmp(host, "0.0.0.0") == 0 || strncmp(host, "127.", 4) == 0) return true;
+    if (strcmp(host, "0.0.0.0") == 0 || strncmp(host, "127.", 4) == 0 || strncmp(host, "0177.", 5) == 0) return true;
     if (strcmp(host, "169.254.169.254") == 0) return true;
     if (strncasecmp(host, "::ffff:", 7) == 0) return true;
     if (strncasecmp(host, "0x", 2) == 0) return true;
+    struct in6_addr addr6;
+    if (inet_pton(AF_INET6, host, &addr6) == 1) {
+        if (IN6_IS_ADDR_LOOPBACK(&addr6) || IN6_IS_ADDR_UNSPECIFIED(&addr6) || IN6_IS_ADDR_V4MAPPED(&addr6)) return true;
+    }
     bool allDigits = true;
     for (size_t i = 0; i < hi; i++) {
         if (host[i] < '0' || host[i] > '9') { allDigits = false; break; }
@@ -765,9 +884,8 @@ static void HandleInstallAsync(int conn, const char* peerIp, const char* endpoin
 
     int catalogPort = (int)ExtractJsonLong(body, "catalogPort");
     if (catalogPort <= 0) catalogPort = (int)ExtractJsonLong(body, "catalog_port");
-    if (catalogPort <= 0) catalogPort = ExtractQueryInt(endpoint, "catalogPort");
-    if (catalogPort <= 0) catalogPort = ExtractQueryInt(endpoint, "catalog_port");
-    if (catalogPort <= 0) catalogPort = ExtractPortFromUrl(url);
+    if (catalogPort <= 0) { int qp = 0; if (ExtractQueryInt(endpoint, "catalogPort", &qp) && qp > 0) catalogPort = qp; }
+    if (catalogPort <= 0) { int qp = 0; if (ExtractQueryInt(endpoint, "catalog_port", &qp) && qp > 0) catalogPort = qp; }
     UpdateLastSender(peerIp, catalogPort);
 
     if (fileSize > 0 && !SystemInfo_CheckHasEnoughSpace(fileSize)) {
@@ -778,13 +896,14 @@ static void HandleInstallAsync(int conn, const char* peerIp, const char* endpoin
 
     bool doubleSpaceWarning = (fileSize > 0 && !SystemInfo_HasDoubleSpace(fileSize));
 
-    int slotId = inst->ReserveInstallSlot(url, title, fileSize, overwrite);
+    bool isNewSlot = false;
+    int slotId = inst->ReserveInstallSlot(url, title, fileSize, overwrite, &isNewSlot);
     if (slotId < 0) {
         WebServer_SendError(conn, slotId, "Task queue full or invalid URL");
         return;
     }
 
-    if (slotId >= 80000) {
+    if (isNewSlot && slotId >= 80000) {
         if (!EnqueueInstallJob(slotId, url, title, fileSize, overwrite)) {
             inst->UnregisterTask(slotId);
             WebServer_SendError(conn, -3, "Install worker queue full");
@@ -817,8 +936,13 @@ static void HandleInstallAsync(int conn, const char* peerIp, const char* endpoin
     WebServer_SendSuccess(conn, json);
 }
 
-static void HandleGetTaskProgress(int conn, const char* body) {
+static void HandleGetTaskProgress(int conn, const char* endpoint, const char* body) {
     int taskId = ExtractTaskId(body);
+    if (taskId < 0) {
+        int qid = -1;
+        if (ExtractQueryInt(endpoint, "task_id", &qid) && qid >= 0) taskId = qid;
+        else if (ExtractQueryInt(endpoint, "taskId", &qid) && qid >= 0) taskId = qid;
+    }
     Installer* inst = s_installer.load(std::memory_order_acquire);
     if (taskId < 0 || !inst) {
         WebServer_SendError(conn, -1, "Invalid task_id");
@@ -833,11 +957,16 @@ static void HandleGetTaskProgress(int conn, const char* body) {
     bool found = false;
     for (int i = 0; i < count; i++) {
         if (tasks[i].taskId == taskId || (tasks[i].reservedTaskId != 0 && tasks[i].reservedTaskId == taskId)) {
-            char json[512];
+            char json[768];
+            char escSt[96], escCat[32];
+            Storm_JsonEscape(tasks[i].status, escSt, sizeof(escSt));
+            Storm_JsonEscape(tasks[i].category, escCat, sizeof(escCat));
+            uint64_t approxTransferred = (uint64_t)((double)tasks[i].totalSize * (double)tasks[i].progress);
             snprintf(json, sizeof(json),
-                "{\"status\":\"success\",\"task_id\":%d,\"reserved_task_id\":%d,\"progress\":%.2f,\"state\":\"%s\",\"category\":\"%s\",\"total_size\":%llu,\"speed_bps\":%u,\"eta_sec\":%d,\"error_code\":%d}\n",
-                tasks[i].taskId, tasks[i].reservedTaskId, tasks[i].progress * 100.0f, tasks[i].status, tasks[i].category,
-                (unsigned long long)tasks[i].totalSize, tasks[i].speedBytesPerSec, tasks[i].etaSeconds, tasks[i].errorCode);
+                "{\"status\":\"success\",\"task_id\":%d,\"reserved_task_id\":%d,\"progress\":%.2f,\"state\":\"%s\",\"category\":\"%s\",\"total_size\":%llu,\"length\":%llu,\"transferred\":%llu,\"speed_bps\":%u,\"eta_sec\":%d,\"rest_sec\":%d,\"error_code\":%d}\n",
+                tasks[i].taskId, tasks[i].reservedTaskId, tasks[i].progress * 100.0f, escSt, escCat,
+                (unsigned long long)tasks[i].totalSize, (unsigned long long)tasks[i].totalSize, (unsigned long long)approxTransferred,
+                tasks[i].speedBytesPerSec, tasks[i].etaSeconds, tasks[i].etaSeconds, tasks[i].errorCode);
             WebServer_SendSuccess(conn, json);
             found = true;
             break;
@@ -853,7 +982,7 @@ static void HandleListTasks(int conn) {
         WebServer_SendError(conn, -1, "Installer not initialized");
         return;
     }
-    const int jsonCap = 64 * 1024;
+    const int jsonCap = 128 * 1024;
     InstallTask* tasks = (InstallTask*)malloc(sizeof(InstallTask) * MAX_TASKS);
     char* json = (char*)malloc((size_t)jsonCap);
     if (!tasks || !json) {
@@ -867,12 +996,15 @@ static void HandleListTasks(int conn) {
     const size_t bodyLimit = (size_t)(jsonCap - 32);
     Storm_AppendSnprintf(json, bodyLimit, &pos, "{\"status\":\"success\",\"tasks\":[");
     for (int i = 0; i < count && (size_t)pos + 640 < bodyLimit; i++) {
-        char escTitle[256];
+        char escTitle[256], escTid[48], escCat[32], escSt[96];
         Storm_JsonEscape(tasks[i].title, escTitle, sizeof(escTitle));
+        Storm_JsonEscape(tasks[i].titleId, escTid, sizeof(escTid));
+        Storm_JsonEscape(tasks[i].category, escCat, sizeof(escCat));
+        Storm_JsonEscape(tasks[i].status, escSt, sizeof(escSt));
         Storm_AppendSnprintf(json, bodyLimit, &pos,
             "%s{\"task_id\":%d,\"reserved_task_id\":%d,\"title\":\"%s\",\"title_id\":\"%s\",\"progress\":%.2f,\"state\":\"%s\",\"category\":\"%s\",\"size\":%llu,\"speed_bps\":%u,\"eta_sec\":%d,\"error_code\":%d}",
-            i > 0 ? "," : "", tasks[i].taskId, tasks[i].reservedTaskId, escTitle, tasks[i].titleId,
-            tasks[i].progress * 100.0f, tasks[i].status, tasks[i].category,
+            i > 0 ? "," : "", tasks[i].taskId, tasks[i].reservedTaskId, escTitle, escTid,
+            tasks[i].progress * 100.0f, escSt, escCat,
             (unsigned long long)tasks[i].totalSize, tasks[i].speedBytesPerSec, tasks[i].etaSeconds, tasks[i].errorCode);
     }
     Storm_AppendSnprintf(json, (size_t)jsonCap, &pos, "]}\n");
@@ -884,7 +1016,6 @@ static void HandleListTasks(int conn) {
 static void HandleRequest(int conn, const char* peerIp) {
     char* buffer = (char*)malloc(MAX_HTTP_BUF);
     if (!buffer) {
-        close(conn);
         return;
     }
     int hdrLen = 0;
@@ -893,24 +1024,25 @@ static void HandleRequest(int conn, const char* peerIp) {
     if (bytesRead == -501) {
         SendHttpStatusJson(conn, 501, "Not Implemented", "{\"status\":\"fail\",\"success\":false,\"error_code\":501,\"error\":\"Transfer-Encoding not supported\"}\n");
         free(buffer);
-        close(conn);
         return;
     }
     if (bytesRead == -413) {
         SendHttpStatusJson(conn, 413, "Payload Too Large", "{\"status\":\"fail\",\"success\":false,\"error_code\":413,\"error\":\"Request body too large\"}\n");
         free(buffer);
-        close(conn);
         return;
     }
     if (bytesRead == -400) {
         SendHttpStatusJson(conn, 400, "Bad Request", "{\"status\":\"fail\",\"success\":false,\"error_code\":400,\"error\":\"Malformed HTTP request\"}\n");
         free(buffer);
-        close(conn);
+        return;
+    }
+    if (bytesRead == -408) {
+        SendHttpStatusJson(conn, 408, "Request Timeout", "{\"status\":\"fail\",\"success\":false,\"error_code\":408,\"error\":\"Request read timeout\"}\n");
+        free(buffer);
         return;
     }
     if (bytesRead <= 0) {
         free(buffer);
-        close(conn);
         return;
     }
 
@@ -936,7 +1068,6 @@ static void HandleRequest(int conn, const char* peerIp) {
             "Content-Length: 0\r\n\r\n";
         SendAll(conn, corsResponse, strlen(corsResponse));
         free(buffer);
-        close(conn);
         return;
     }
 
@@ -949,7 +1080,7 @@ static void HandleRequest(int conn, const char* peerIp) {
             HandleInstallAsync(conn, peerIp, endpoint, body, true);
         }
     } else if (strcmp(cleanPath, "/api/get_task_progress") == 0) {
-        HandleGetTaskProgress(conn, body);
+        HandleGetTaskProgress(conn, endpoint, body);
     } else if (strcmp(cleanPath, "/api/find_task") == 0 || strcmp(cleanPath, "/api/tasks") == 0) {
         HandleListTasks(conn);
     } else if (strcmp(cleanPath, "/api/tasks/clear_finished") == 0) {
@@ -1032,7 +1163,6 @@ static void HandleRequest(int conn, const char* peerIp) {
             } else {
                 WebServer_SendError(conn, -1, "Invalid power mode (expected reboot, shutdown, or rest)");
                 free(buffer);
-                close(conn);
                 return;
             }
             if (!fnNoArg && !fnInt) {
@@ -1153,7 +1283,11 @@ static void HandleRequest(int conn, const char* peerIp) {
         }
     } else if (strcmp(cleanPath, "/api/is_exists") == 0) {
         char tid[16] = {0};
-        if (!ExtractJsonString(body, "title_id", tid, sizeof(tid))) ExtractJsonString(body, "titleId", tid, sizeof(tid));
+        if (!ExtractJsonString(body, "title_id", tid, sizeof(tid)) &&
+            !ExtractJsonString(body, "titleId", tid, sizeof(tid)) &&
+            !ExtractQueryString(endpoint, "title_id", tid, sizeof(tid))) {
+            ExtractQueryString(endpoint, "titleId", tid, sizeof(tid));
+        }
         if (Storm_IsValidTitleId(tid) && inst) {
             bool exists = inst->AppExists(tid);
             char json[128];
@@ -1164,20 +1298,24 @@ static void HandleRequest(int conn, const char* peerIp) {
         if (inst) {
             const int maxApps = 500;
             AppInfo* apps = (AppInfo*)malloc(sizeof(AppInfo) * maxApps);
-            char* jsonBuf = (char*)malloc(128 * 1024);
+            const size_t appsBufCap = 256 * 1024;
+            char* jsonBuf = (char*)malloc(appsBufCap);
             if (apps && jsonBuf) {
                 int count = inst->GetInstalledApps(apps, maxApps);
                 int pos = 0;
-                const size_t appsBufCap = 128 * 1024;
                 const size_t bodyLimit = appsBufCap - 32;
                 Storm_AppendSnprintf(jsonBuf, bodyLimit, &pos, "{\"status\":\"success\",\"revision\":\"" APP_VERSION "\",\"apps\":[");
                 for (int i = 0; i < count && (size_t)pos + 512 < bodyLimit; i++) {
-                    char escTitle[256];
+                    char escTitle[256], escTid[48], escVer[48], escCat[32], escStor[48];
                     Storm_JsonEscape(apps[i].title, escTitle, sizeof(escTitle));
+                    Storm_JsonEscape(apps[i].titleId, escTid, sizeof(escTid));
+                    Storm_JsonEscape(apps[i].version, escVer, sizeof(escVer));
+                    Storm_JsonEscape(apps[i].category, escCat, sizeof(escCat));
+                    Storm_JsonEscape(apps[i].storage, escStor, sizeof(escStor));
                     Storm_AppendSnprintf(jsonBuf, bodyLimit, &pos,
                         "%s{\"titleId\":\"%s\",\"title_id\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"hasPatch\":%s,\"category\":\"%s\",\"storage\":\"%s\",\"size\":%llu,\"sizeBytes\":%llu}",
-                        i > 0 ? "," : "", apps[i].titleId, apps[i].titleId, escTitle,
-                        apps[i].version, apps[i].hasPatch ? "true" : "false", apps[i].category, apps[i].storage,
+                        i > 0 ? "," : "", escTid, escTid, escTitle,
+                        escVer, apps[i].hasPatch ? "true" : "false", escCat, escStor,
                         (unsigned long long)apps[i].size, (unsigned long long)apps[i].size);
                 }
                 Storm_AppendSnprintf(jsonBuf, appsBufCap, &pos, "],\"next\":null}\n");
@@ -1251,9 +1389,12 @@ static void HandleRequest(int conn, const char* peerIp) {
             s_primaryPort, s_rpiPort, s_pkgFlowPort, s_discoveryPort);
         WebServer_SendSuccess(conn, json);
     } else if (strcmp(cleanPath, "/api/discover") == 0) {
-        int cPort = ExtractQueryInt(endpoint, "catalogPort");
-        if (cPort <= 0) cPort = ExtractQueryInt(endpoint, "catalog_port");
-        if (cPort <= 0) cPort = ExtractQueryInt(endpoint, "port");
+        int cPort = 0;
+        if (!ExtractQueryInt(endpoint, "catalogPort", &cPort) || cPort <= 0) {
+            if (!ExtractQueryInt(endpoint, "catalog_port", &cPort) || cPort <= 0) {
+                ExtractQueryInt(endpoint, "port", &cPort);
+            }
+        }
         if (cPort <= 0) cPort = (int)ExtractJsonLong(body, "catalogPort");
         if (cPort <= 0) cPort = (int)ExtractJsonLong(body, "catalog_port");
         UpdateLastSender(peerIp, cPort);
@@ -1267,6 +1408,8 @@ static void HandleRequest(int conn, const char* peerIp) {
         const char* defaultVol = SystemInfo_GetDefaultInstallVolume();
         char volsJson[1024];
         BuildVolumesJsonArray(volsJson, sizeof(volsJson), NULL, NULL);
+        char escHenVer[64];
+        Storm_JsonEscape(sys->henVersion, escHenVer, sizeof(escHenVer));
         char json[2048];
         snprintf(json, sizeof(json),
             "{\"status\":\"success\",\"service\":\"PackegeFlowService\",\"version\":\"" APP_VERSION "\","
@@ -1279,7 +1422,7 @@ static void HandleRequest(int conn, const char* peerIp) {
             "\"volumes\":%s,"
             "\"filesystemAccess\":{\"enabled\":true}}\n",
             sys->firmwareStr, sys->modelName, sys->isNeo ? "PS4 Pro" : "PS4",
-            sys->henName, sys->henVersion, Localization_GetLanguageCode(),
+            sys->henName, escHenVer, Localization_GetLanguageCode(),
             cpuTempC, socTempC, defaultVol, volsJson);
         WebServer_SendSuccess(conn, json);
     } else if (strcmp(cleanPath, "/storage") == 0 || strcmp(cleanPath, "/api/storage") == 0) {
@@ -1426,15 +1569,22 @@ static void HandleRequest(int conn, const char* peerIp) {
         bool storageOk = SystemInfo_IsStorageReadable();
         bool daemonMode = s_daemonMode.load(std::memory_order_acquire);
         bool running = s_running.load(std::memory_order_acquire);
-        char json[1024];
+        char senderIp[32] = {0};
+        int senderPort = 0;
+        WebServer_GetLastSender(senderIp, sizeof(senderIp), &senderPort);
+        char escSenderIp[48];
+        Storm_JsonEscape(senderIp, escSenderIp, sizeof(escSenderIp));
+        char json[1280];
         snprintf(json, sizeof(json),
             "{\"status\":\"ok\",\"app\":\"STORM PS4 PKG INSTALLER\",\"version\":\"" APP_VERSION "\","
             "\"daemon\":%s,\"mode\":\"%s\","
             "\"ip\":\"%s\",\"running\":%s,\"activeTasks\":%d,\"cpuTempC\":%d,\"socTempC\":%d,"
+            "\"lastSenderIp\":\"%s\",\"lastSenderPort\":%d,"
             "\"hasGraphics\":%s,\"graphicsError\":%d,\"firstFlipDone\":%s,\"frameCount\":%u,\"splashRet\":%d,"
             "\"installerInitialized\":%s,\"installerError\":%d,\"jailbreakMethod\":\"%s\",\"sandboxed\":%s,\"storageReadable\":%s}\n",
             daemonMode ? "true" : "false", daemonMode ? "prx" : "app",
             ipCopy, running ? "true" : "false", activeTasks, cpuTempC, socTempC,
+            escSenderIp, senderPort,
             diagGfx ? "true" : "false", diagGfxErr, diagFlip ? "true" : "false", (unsigned int)diagFrames, diagSplash,
             instInit ? "true" : "false", instErr, jbc_get_method(), sandboxed ? "true" : "false", storageOk ? "true" : "false");
         WebServer_SendSuccess(conn, json);
@@ -1447,13 +1597,15 @@ static void HandleRequest(int conn, const char* peerIp) {
     }
 
     free(buffer);
-    close(conn);
 }
 
 int WebServer_GetPrimaryPort() { return s_primaryPort; }
 int WebServer_GetRpiPort() { return s_rpiPort; }
 int WebServer_GetPkgFlowPort() { return s_pkgFlowPort; }
 int WebServer_GetDiscoveryPort() { return s_discoveryPort; }
+bool WebServer_IsPrimaryPortActive() {
+    return s_primaryActive.load(std::memory_order_acquire);
+}
 bool WebServer_IsRpiPortActive() {
     pthread_mutex_lock(&s_sockMutex);
     bool act = (s_serverSocketRpi >= 0);
@@ -1572,18 +1724,32 @@ void WebServer_Stop() {
     if (s_serverSocketPkgFlow >= 0) { close(s_serverSocketPkgFlow); s_serverSocketPkgFlow = -1; }
     if (s_udpDiscoverySocket >= 0) { close(s_udpDiscoverySocket); s_udpDiscoverySocket = -1; }
     pthread_mutex_unlock(&s_sockMutex);
+    // Unblock any active client read/send calls so shutdown drains cleanly without UAF
+    pthread_mutex_lock(&s_connMutex);
+    for (int i = 0; i < MAX_ACTIVE_CONNS; i++) {
+        if (s_activeSocks[i] >= 0) {
+            shutdown(s_activeSocks[i], SHUT_RDWR);
+        }
+    }
+    pthread_mutex_unlock(&s_connMutex);
 }
 
-void WebServer_WaitForDrain(int timeoutMs) {
+bool WebServer_WaitForDrain(int timeoutMs) {
     int waited = 0;
     while (waited < timeoutMs) {
         pthread_mutex_lock(&s_connMutex);
         int active = s_activeConns;
         pthread_mutex_unlock(&s_connMutex);
-        if (active <= 0) break;
+        int refs = s_installerRefs.load(std::memory_order_acquire);
+        if (active <= 0 && refs <= 0) return true;
         Thread_Sleep(20);
         waited += 20;
     }
+    pthread_mutex_lock(&s_connMutex);
+    int active = s_activeConns;
+    pthread_mutex_unlock(&s_connMutex);
+    int refs = s_installerRefs.load(std::memory_order_acquire);
+    return (active <= 0 && refs <= 0);
 }
 
 bool WebServer_IsRunning() {
@@ -1598,23 +1764,32 @@ const char* WebServer_GetLastError() { return s_lastError; }
 
 static void* HttpConnThread(void* arg) {
     ConnCtx* ctx = (ConnCtx*)arg;
-    HandleRequest(ctx->sock, ctx->peerIp);
+    int doneSock = ctx->sock;
+    int slot = ctx->sockSlot;
+    s_installerRefs.fetch_add(1, std::memory_order_acq_rel);
+    HandleRequest(doneSock, ctx->peerIp);
+    s_installerRefs.fetch_sub(1, std::memory_order_acq_rel);
     free(ctx);
+    // Clear tracking slot BEFORE close(doneSock) to prevent fd-reuse race on shutdown()
     pthread_mutex_lock(&s_connMutex);
+    if (slot >= 0 && slot < MAX_ACTIVE_CONNS && s_activeSocks[slot] == doneSock) {
+        s_activeSocks[slot] = -1;
+    }
     s_activeConns--;
     pthread_mutex_unlock(&s_connMutex);
+    close(doneSock);
     return NULL;
 }
 
-static void PollUdpDiscovery() {
-    if (s_udpDiscoverySocket < 0) return;
+static void PollUdpDiscovery(int udpSock) {
+    if (udpSock < 0) return;
     char recvBuf[256];
     struct sockaddr_in clientAddr;
     socklen_t addrLen = sizeof(clientAddr);
     for (int i = 0; i < 4; i++) {
         memset(recvBuf, 0, sizeof(recvBuf));
         addrLen = sizeof(clientAddr);
-        ssize_t n = recvfrom(s_udpDiscoverySocket, recvBuf, sizeof(recvBuf) - 1, 0,
+        ssize_t n = recvfrom(udpSock, recvBuf, sizeof(recvBuf) - 1, 0,
                              (struct sockaddr*)&clientAddr, &addrLen);
         if (n <= 0) break;
         if (strstr(recvBuf, "STORM_PS4_DISCOVER")) {
@@ -1623,14 +1798,18 @@ static void PollUdpDiscovery() {
             int cPort = (int)ExtractJsonLong(recvBuf, "catalogPort");
             if (cPort <= 0) cPort = (int)ExtractJsonLong(recvBuf, "catalog_port");
             if (cPort <= 0) {
+                const char* colon = strchr(recvBuf, ':');
+                if (colon && colon[1] >= '0' && colon[1] <= '9') cPort = atoi(colon + 1);
+            }
+            if (cPort <= 0) {
                 const char* pTag = strstr(recvBuf, "port=");
                 if (pTag) cPort = atoi(pTag + 5);
             }
             UpdateLastSender(peerIp, cPort);
 
-            char reply[2048];
+            char reply[1400];
             BuildDiscoverJson(reply, sizeof(reply));
-            sendto(s_udpDiscoverySocket, reply, strlen(reply), 0,
+            sendto(udpSock, reply, strlen(reply), 0,
                    (struct sockaddr*)&clientAddr, addrLen);
         }
     }
@@ -1670,18 +1849,24 @@ static void PollHttpListener(int listenSock) {
             close(conn);
             break;
         }
+        int sockSlot = -1;
+        for (int sidx = 0; sidx < MAX_ACTIVE_CONNS; sidx++) {
+            if (s_activeSocks[sidx] < 0) { s_activeSocks[sidx] = conn; sockSlot = sidx; break; }
+        }
         s_activeConns++;
         pthread_mutex_unlock(&s_connMutex);
 
         ConnCtx* ctx = (ConnCtx*)malloc(sizeof(ConnCtx));
         if (!ctx) {
-            close(conn);
             pthread_mutex_lock(&s_connMutex);
+            if (sockSlot >= 0) s_activeSocks[sockSlot] = -1;
             s_activeConns--;
             pthread_mutex_unlock(&s_connMutex);
+            close(conn);
             continue;
         }
         ctx->sock = conn;
+        ctx->sockSlot = sockSlot;
         ctx->peerIp[0] = '\0';
         inet_ntop(AF_INET, &clientAddr.sin_addr, ctx->peerIp, sizeof(ctx->peerIp));
 
@@ -1691,11 +1876,12 @@ static void PollHttpListener(int listenSock) {
         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
         pthread_attr_setstacksize(&attr, 256 * 1024);
         if (pthread_create(&th, &attr, HttpConnThread, ctx) != 0) {
-            close(conn);
-            free(ctx);
             pthread_mutex_lock(&s_connMutex);
+            if (sockSlot >= 0) s_activeSocks[sockSlot] = -1;
             s_activeConns--;
             pthread_mutex_unlock(&s_connMutex);
+            close(conn);
+            free(ctx);
         }
         pthread_attr_destroy(&attr);
     }
@@ -1713,10 +1899,6 @@ bool WebServer_ProbeLocalDaemon(int port) {
     if (port <= 0 || port > 65535) return false;
     int sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock < 0) return false;
-    if (sock >= FD_SETSIZE) {
-        close(sock);
-        return false;
-    }
 
     int flags = fcntl(sock, F_GETFL, 0);
     if (flags < 0 || fcntl(sock, F_SETFL, flags | O_NONBLOCK) != 0) {
@@ -1743,16 +1925,15 @@ bool WebServer_ProbeLocalDaemon(int port) {
                 close(sock);
                 return false;
             }
-            uint64_t remUs = connectDeadlineUs - nowUs;
-            fd_set wfds;
-            FD_ZERO(&wfds);
-            FD_SET(sock, &wfds);
-            struct timeval tv;
-            tv.tv_sec = (time_t)(remUs / 1000000ULL);
-            tv.tv_usec = (suseconds_t)(remUs % 1000000ULL);
-            int sel = select(sock + 1, NULL, &wfds, NULL, &tv);
-            if (sel < 0 && errno == EINTR) continue;
-            if (sel <= 0 || !FD_ISSET(sock, &wfds)) {
+            int remMs = (int)((connectDeadlineUs - nowUs + 999ULL) / 1000ULL);
+            if (remMs < 1) remMs = 1;
+            struct pollfd pfd;
+            pfd.fd = sock;
+            pfd.events = POLLOUT;
+            pfd.revents = 0;
+            int pr = poll(&pfd, 1, remMs);
+            if (pr < 0 && errno == EINTR) continue;
+            if (pr <= 0 || !(pfd.revents & (POLLOUT | POLLERR | POLLHUP))) {
                 close(sock);
                 return false;
             }
@@ -1827,28 +2008,27 @@ void WebServer_Process() {
     socks[3] = s_serverSocketPkgFlow;
     pthread_mutex_unlock(&s_sockMutex);
 
-    fd_set rfds;
-    FD_ZERO(&rfds);
-    int maxFd = -1;
+    struct pollfd pfds[4];
+    int pCount = 0;
     for (int i = 0; i < 4; i++) {
-        if (socks[i] >= 0 && socks[i] < FD_SETSIZE) {
-            FD_SET(socks[i], &rfds);
-            if (socks[i] > maxFd) maxFd = socks[i];
+        if (socks[i] >= 0) {
+            pfds[pCount].fd = socks[i];
+            pfds[pCount].events = POLLIN;
+            pfds[pCount].revents = 0;
+            pCount++;
         }
     }
-    if (maxFd < 0) return;
+    if (pCount == 0) return;
 
-    struct timeval tv;
-    tv.tv_sec = 0;
-    tv.tv_usec = s_daemonMode.load(std::memory_order_acquire) ? 15000 : 5000;
-    int ready = select(maxFd + 1, &rfds, NULL, NULL, &tv);
+    int timeoutMs = s_daemonMode.load(std::memory_order_acquire) ? 15 : 5;
+    int ready = poll(pfds, (nfds_t)pCount, timeoutMs);
     if (ready < 0) {
         if (errno == EINTR) return;
         static uint64_t s_lastSelErrLogUs = 0;
         uint64_t nowUs = sceKernelGetProcessTime();
         if (nowUs - s_lastSelErrLogUs >= 1000000ULL) {
             s_lastSelErrLogUs = nowUs;
-            Log("WebServer_Process: select() error errno=%d", errno);
+            Log("WebServer_Process: poll() error errno=%d", errno);
         }
         Thread_Sleep(50);
         return;
@@ -1856,18 +2036,13 @@ void WebServer_Process() {
     if (ready == 0) return;
     if (!s_running.load(std::memory_order_acquire)) return;
 
-    pthread_mutex_lock(&s_sockMutex);
-    if (s_udpDiscoverySocket >= 0 && s_udpDiscoverySocket == socks[0] && FD_ISSET(socks[0], &rfds)) {
-        PollUdpDiscovery();
+    // Dispatch WITHOUT holding s_sockMutex so slow statvfs() on USB drives never blocks WebServer_Stop()
+    for (int i = 0; i < pCount; i++) {
+        if ((pfds[i].revents & POLLIN) == 0) continue;
+        if (pfds[i].fd == socks[0]) {
+            PollUdpDiscovery(socks[0]);
+        } else {
+            PollHttpListener(pfds[i].fd);
+        }
     }
-    if (s_serverSocketPrimary >= 0 && s_serverSocketPrimary == socks[1] && FD_ISSET(socks[1], &rfds)) {
-        PollHttpListener(s_serverSocketPrimary);
-    }
-    if (s_serverSocketRpi >= 0 && s_serverSocketRpi == socks[2] && FD_ISSET(socks[2], &rfds)) {
-        PollHttpListener(s_serverSocketRpi);
-    }
-    if (s_serverSocketPkgFlow >= 0 && s_serverSocketPkgFlow == socks[3] && FD_ISSET(socks[3], &rfds)) {
-        PollHttpListener(s_serverSocketPkgFlow);
-    }
-    pthread_mutex_unlock(&s_sockMutex);
 }

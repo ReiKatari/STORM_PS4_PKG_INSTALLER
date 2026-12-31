@@ -5,8 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unordered_map>
 
-// STORM MONOLITH (4.0.0) - 13 Canonical Themes & 13 Canonical Accents (zero drift from design_tokens_ps4.css)
+// STORM PRISM (5.0.0) - 13 Canonical Themes & 13 Canonical Accents (zero drift from design_tokens_ps4.css)
 struct ThemeDef {
     const char* id;
     const char* name;
@@ -28,7 +29,7 @@ struct AccentDef {
 };
 
 static const ThemeDef s_themes[STORM_THEME_COUNT] = {
-    // 0: STORM DAY (canonical default, 100% pure #000000 contrast on light)
+    // 0: STORM DAY (100% pure #000000 contrast on light)
     {"day", "STORM DAY", true,
      Color(248, 250, 253, 255), Color(237, 242, 248, 255), Color(255, 255, 255, 244),
      Color(226, 232, 240, 255), Color(15, 23, 42, 56), Color(100, 116, 139, 72), Color(100, 116, 139, 44)},
@@ -36,7 +37,7 @@ static const ThemeDef s_themes[STORM_THEME_COUNT] = {
     {"night", "STORM NIGHT", false,
      Color(6, 7, 10, 255), Color(13, 16, 22, 255), Color(18, 22, 31, 236),
      Color(11, 14, 20, 255), Color(255, 255, 255, 42), Color(255, 255, 255, 36), Color(255, 255, 255, 22)},
-    // 2: STORM MIDNIGHT
+    // 2: STORM MIDNIGHT (canonical STORM PRISM default, DEF-038)
     {"midnight", "STORM MIDNIGHT", false,
      Color(10, 9, 28, 255), Color(18, 16, 48, 255), Color(24, 22, 62, 236),
      Color(15, 13, 40, 255), Color(186, 198, 255, 58), Color(186, 198, 255, 44), Color(186, 198, 255, 26)},
@@ -109,22 +110,22 @@ static Color BlendColor(Color base, Color overlay, uint8_t alpha) {
 }
 
 const char* UiRenderer_GetThemeId(int themeIndex) {
-    if (themeIndex < 0 || themeIndex >= STORM_THEME_COUNT) themeIndex = 0;
+    if (themeIndex < 0 || themeIndex >= STORM_THEME_COUNT) themeIndex = 2;
     return s_themes[themeIndex].id;
 }
 
 int UiRenderer_FindThemeIndex(const char* idOrName) {
-    if (!idOrName) return 0;
+    if (!idOrName) return 2;
     for (int i = 0; i < STORM_THEME_COUNT; i++) {
         if (strcasecmp(idOrName, s_themes[i].id) == 0 || strcasecmp(idOrName, s_themes[i].name) == 0) {
             return i;
         }
     }
-    return 0;
+    return 2;
 }
 
 UiTheme UiRenderer_GetTheme(int themeIndex, int accentIndex) {
-    if (themeIndex < 0 || themeIndex >= STORM_THEME_COUNT) themeIndex = 0;
+    if (themeIndex < 0 || themeIndex >= STORM_THEME_COUNT) themeIndex = 2;
     if (accentIndex < 0 || accentIndex >= STORM_ACCENT_COUNT) accentIndex = 0;
 
     const ThemeDef& td = s_themes[themeIndex];
@@ -142,7 +143,7 @@ UiTheme UiRenderer_GetTheme(int themeIndex, int accentIndex) {
     t.accentBtnTop = ad.btnTop;
     t.accentBtnBot = ad.btnBot;
     t.rowBg = td.rowBg;
-    // Soft ~12% accent tint selection (STORM MONOLITH 4.0.0: no full-flood accent wash)
+    // Soft ~12% accent tint selection (STORM PRISM 5.0.0: no full-flood accent wash)
     t.rowSel = BlendColor(td.rowBg, ad.accent, 31);
     t.rowSel.a = 248;
     t.track = td.track;
@@ -193,10 +194,10 @@ UiTheme UiRenderer_GetTheme(int themeIndex, int accentIndex) {
 }
 
 UiTheme UiRenderer_GetDefaultTheme() {
-    return UiRenderer_GetTheme(0, 0); // STORM DAY + Violet
+    return UiRenderer_GetTheme(2, 0); // STORM MIDNIGHT + Violet (DEF-038)
 }
 
-// STORM MONOLITH (4.0.0): 4 directional 1px bevels + inner 1px top sheen + 2px accent outline when active
+// STORM PRISM (5.0.0): 4 directional 1px bevels + crystal top-left specular rim + 2px accent outline when active
 static void DrawMonolithPanel(Scene2D* scene, int x, int y, int w, int h, int radius, Color fill, bool active, const UiTheme* th) {
     if (!scene || !th || w <= 4 || h <= 4) return;
     int r = radius;
@@ -209,17 +210,22 @@ static void DrawMonolithPanel(Scene2D* scene, int x, int y, int w, int h, int ra
         scene->DrawRoundedOutline(x, y, w, h, r, 1, th->border);
     }
 
-    Color bevelTop = th->isLight ? Color(255, 255, 255, 235) : Color(255, 255, 255, 72);
-    Color bevelLeft = th->isLight ? Color(255, 255, 255, 190) : Color(255, 255, 255, 48);
+    Color bevelTop = th->isLight ? Color(255, 255, 255, 235) : Color(255, 255, 255, 76);
+    Color bevelLeft = th->isLight ? Color(255, 255, 255, 190) : Color(255, 255, 255, 52);
     Color bevelRight = th->isLight ? Color(15, 23, 42, 42) : Color(4, 2, 12, 184);
     Color bevelBot = th->isLight ? Color(15, 23, 42, 64) : Color(4, 2, 12, 214);
-    Color innerTop = th->isLight ? Color(255, 255, 255, 160) : Color(255, 255, 255, 28);
+    Color innerTop = th->isLight ? Color(255, 255, 255, 175) : Color(196, 181, 253, 42);
 
     int spanW = w - 2 * r;
     int spanH = h - 2 * r;
     if (spanW > 0) {
         scene->DrawRectangle(x + r, y, spanW, 1, bevelTop);
         scene->DrawRectangle(x + r, y + 1, spanW, 1, innerTop);
+        // STORM PRISM crystal top-left specular rim highlight
+        int rimW = spanW / 3;
+        if (rimW > 12) {
+            scene->DrawRectangle(x + r, y, rimW, 1, th->isLight ? Color(255, 255, 255, 255) : Color(255, 255, 255, 128));
+        }
         scene->DrawRectangle(x + r, y + h - 1, spanW, 1, bevelBot);
     }
     if (spanH > 0) {
@@ -235,7 +241,7 @@ static void DrawMonolithPanel(Scene2D* scene, int x, int y, int w, int h, int ra
     }
 }
 
-// STORM HYPERION 2026: Harmonized jewel status/action pill strictly with #FFFFFF text (>=4.5:1)
+// STORM PRISM 5.0.0: Harmonized jewel status/action pill strictly with #FFFFFF text (>=4.5:1)
 static void DrawJewelPill(Scene2D* scene, Font* font, int x, int y, int w, int h, Color topFill, Color botFill, const char* label) {
     if (!scene || !font || !label || w <= 8 || h <= 8) return;
     scene->DrawRoundedRect(x, y, w, h, 6, topFill);
@@ -253,7 +259,7 @@ void UiRenderer_FormatSizeCompact(uint64_t bytes, char* out, size_t outSize) {
     else snprintf(out, outSize, "%.2f %s", (float)bytes / (1024.0f * 1024.0f * 1024.0f), Loc(STR_UNIT_GB));
 }
 
-// Pre-bake 1920x1080 STORM MONOLITH background per active theme+accent ONCE (~1.5ms memcpy per frame)
+// Pre-bake 1920x1080 STORM PRISM background per active theme+accent ONCE (~1.5ms memcpy per frame)
 uint32_t* UiRenderer_BuildPrebakedBackground(PNG* bgPng, const UiTheme* theme) {
     const int total = FRAME_WIDTH * FRAME_HEIGHT;
     uint32_t* buf = (uint32_t*)malloc((size_t)total * sizeof(uint32_t));
@@ -454,13 +460,22 @@ static void FormatSpeedAndEta(uint32_t speedBps, int32_t etaSec, char* out, size
 }
 
 static void DrawHeader(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, const UiRenderState* st) {
-    // Frosted translucent STORM MONOLITH header bar (116px, a=224) + specular border + 2px accent signature line
+    // Frosted translucent STORM PRISM header bar (116px, a=224) + specular rim + 2px accent signature line
     scene->DrawRectangle(0, 0, FRAME_WIDTH, 116, Color(th->header.r, th->header.g, th->header.b, 224));
+    scene->DrawRectangle(0, 0, FRAME_WIDTH, 1, th->isLight ? Color(255, 255, 255, 210) : Color(196, 181, 253, 64));
     scene->DrawRectangle(0, 113, FRAME_WIDTH, 1, th->isLight ? Color(255, 255, 255, 180) : Color(255, 255, 255, 36));
     scene->DrawRectangle(0, 114, FRAME_WIDTH, 1, th->border);
     scene->DrawRectangle(0, 115, FRAME_WIDTH, 2, th->accent);
 
-    fonts->header->DrawTextClipped(scene, 48, 20, 574, Loc(STR_APP_TITLE), th->text);
+    int titleMaxW = 368;
+    fonts->header->DrawTextClipped(scene, 48, 20, titleMaxW, Loc(STR_APP_TITLE), th->text);
+    // Law 84 / Law 89: visible clean semver badge (no leading v) + STORM PRISM design-system badge
+    int titleW = fonts->header->GetTextWidth(Loc(STR_APP_TITLE));
+    if (titleW > titleMaxW) titleW = titleMaxW;
+    int badgeX = 48 + titleW + 12;
+    if (badgeX > 426) badgeX = 426;
+    DrawJewelPill(scene, fonts->small, badgeX, 26, 68, 26, Color(51, 65, 85, 255), Color(30, 41, 59, 255), APP_VERSION);
+    DrawJewelPill(scene, fonts->small, badgeX + 74, 26, 134, 26, Color(109, 40, 217, 255), Color(79, 70, 229, 255), "STORM PRISM");
 
     // Live localized APU / SoC Temperature Readout with colored indicator dot + WCAG contrast on light themes
     char cpuBuf[16], socBuf[16], tempLine[96];
@@ -487,7 +502,7 @@ static void DrawHeader(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, 
     scene->DrawRoundedRect(640, 80, 10, 10, 5, th->icoCyan);
     fonts->small->DrawTextClipped(scene, 658, 76, 412, langThemeLine, th->isLight ? th->text : th->icoCyan);
 
-    // Compact IP/ports + header status pills: [NET Online:12813] + [BGFT: N | PC: <ip>]
+    // Compact IP/ports + header status pills: [Online :12813] + [Queue: N | Host: <ip>]
     char ipPortsLine[96];
     snprintf(ipPortsLine, sizeof(ipPortsLine), "%s : %d/%d/%d",
              st->ipAddr ? st->ipAddr : "0.0.0.0", st->primaryPort, WebServer_GetRpiPort(), WebServer_GetPkgFlowPort());
@@ -495,9 +510,9 @@ static void DrawHeader(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, 
 
     char netPill[64];
     if (st->daemonAttached) {
-        snprintf(netPill, sizeof(netPill), "PRX BG :%d", st->primaryPort);
+        snprintf(netPill, sizeof(netPill), "%s :%d", Loc(STR_ONLINE), st->primaryPort);
     } else {
-        snprintf(netPill, sizeof(netPill), "NET %s:%d",
+        snprintf(netPill, sizeof(netPill), "%s :%d",
                  st->serverRunning ? Loc(STR_ONLINE) : Loc(STR_OFFLINE), st->primaryPort);
     }
     bool netGreen = st->daemonAttached || st->serverRunning;
@@ -508,7 +523,7 @@ static void DrawHeader(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, 
 
     const char* senderIp = (st->lastSenderIp && st->lastSenderIp[0]) ? st->lastSenderIp : "-";
     char bgftPill[64];
-    snprintf(bgftPill, sizeof(bgftPill), "BGFT: %d | PC: %s", st->activeBgftCount, senderIp);
+    snprintf(bgftPill, sizeof(bgftPill), "%s: %d | %s", Loc(STR_TAB_QUEUE), st->activeBgftCount, senderIp);
     Color bgTop = (st->activeBgftCount > 0) ? Color(14, 116, 144, 255)
         : ((senderIp[0] != '-') ? Color(79, 70, 229, 255) : Color(71, 85, 105, 255));
     Color bgBot = (st->activeBgftCount > 0) ? Color(21, 94, 117, 255)
@@ -552,22 +567,81 @@ static void DrawHeader(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, 
     fonts->bold->DrawText(scene, barX + barW + 10, 72, pctStr, th->text);
 }
 
+// STORM PRISM 5.0.0: Volumetric crystal-framed 22x22 tab icons (0=Queue, 1=USB, 2=Catalog)
+static void DrawPrismGlyphIcon(Scene2D* scene, int x, int y, int sz, int iconKind, const UiTheme* th) {
+    if (!scene || !th || sz < 16) return;
+    Color accent = (iconKind == 0) ? th->icoCyan : (iconKind == 1 ? th->icoAmber : th->icoViolet);
+    Color rimHi = th->isLight ? Color(255, 255, 255, 240) : Color(255, 255, 255, 136);
+    Color boxBg = th->isLight ? Color(241, 245, 249, 240) : Color(12, 16, 36, 224);
+    scene->DrawRoundedRect(x, y, sz, sz, 5, boxBg);
+    // Faceted translucent diagonal sheen (crystal bevel)
+    scene->DrawRectangle(x + 2, y + 2, sz - 4, 2, Color(accent.r, accent.g, accent.b, 120));
+    scene->DrawRectangle(x + 2, y + 2, (sz - 4) / 2, (sz - 4) / 2, Color(accent.r, accent.g, accent.b, 48));
+    scene->DrawRoundedOutline(x, y, sz, sz, 5, 1, accent);
+    scene->DrawRectangle(x + 5, y, sz - 10, 1, rimHi);
+
+    if (iconKind == 0) {
+        // Queue: stacked layered package bars + active cyan dot
+        scene->DrawRectangle(x + 5, y + 6, sz - 10, 2, th->icoCyan);
+        scene->DrawRectangle(x + 5, y + 10, sz - 10, 2, th->icoSky);
+        scene->DrawRectangle(x + 5, y + 14, sz - 12, 2, th->icoEmerald);
+        scene->DrawRectangle(x + sz - 6, y + 14, 2, 2, th->icoViolet);
+    } else if (iconKind == 1) {
+        // USB: metallic connector housing + dual pins + amber/emerald indicator
+        int bodyW = sz - 10;
+        int bx = x + 5;
+        scene->DrawRoundedRect(bx, y + 5, bodyW, 6, 1, th->icoAmber);
+        scene->DrawRectangle(bx + 2, y + 7, 2, 2, Color(15, 23, 42, 220));
+        scene->DrawRectangle(bx + bodyW - 4, y + 7, 2, 2, Color(15, 23, 42, 220));
+        scene->DrawRoundedRect(x + 4, y + 11, sz - 8, sz - 15, 2, th->icoOrange);
+        scene->DrawRectangle(x + sz / 2 - 2, y + 13, 4, 2, th->icoEmerald);
+    } else {
+        // Catalog: crisp 2x2 faceted tile grid in semantic crystal colors
+        int half = (sz - 11) / 2;
+        if (half < 4) half = 4;
+        scene->DrawRoundedRect(x + 4, y + 4, half, half, 1, th->icoViolet);
+        scene->DrawRoundedRect(x + 7 + half, y + 4, half, half, 1, th->icoSky);
+        scene->DrawRoundedRect(x + 4, y + 7 + half, half, half, 1, th->icoCyan);
+        scene->DrawRoundedRect(x + 7 + half, y + 7 + half, half, half, 1, th->icoEmerald);
+    }
+}
+
 static void DrawTabBar(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, const UiRenderState* st) {
     int tabY = 128, tabH = 44, tabW = 300, tabGap = 14;
     const char* tabLabels[3] = { Loc(STR_TAB_QUEUE), Loc(STR_TAB_USB), Loc(STR_TAB_CATALOG) };
     int tabCounts[3] = { st->taskCount, st->usbCount, st->catalogCount };
-    Color tabAccentDot[3] = { th->icoCyan, th->icoAmber, th->icoViolet };
     for (int t = 0; t < 3; t++) {
         int tx = 48 + t * (tabW + tabGap);
         bool active = (t == st->activeTab);
         DrawMonolithPanel(scene, tx, tabY, tabW, tabH, 6, active ? th->rowSel : th->rowBg, active, th);
-        // Law-61 semantic color dot per tab
-        scene->DrawRoundedRect(tx + 14, tabY + 15, 12, 12, 6, tabAccentDot[t]);
+        // STORM PRISM 5.0.0 volumetric crystal icon per tab (>=6px gap before label)
+        DrawPrismGlyphIcon(scene, tx + 12, tabY + (tabH - 22) / 2, 22, t, th);
         char tl[96];
         snprintf(tl, sizeof(tl), "%s (%d)", tabLabels[t], tabCounts[t]);
-        fonts->bold->DrawTextClipped(scene, tx + 34, tabY + 10, tabW - 46, tl, th->text);
+        fonts->bold->DrawTextClipped(scene, tx + 42, tabY + 10, tabW - 54, tl, th->text);
     }
     // Deduplicated: no redundant "L2 / R2" badge next to tabs (shown once in bottom hint bar)
+}
+
+struct IconFailState {
+    uint64_t nextRetryUs;
+    int attempts;
+    std::string path;
+};
+static std::unordered_map<int, IconFailState> s_iconFailBackoff;
+
+void UiRenderer_PruneIconFailCache(const InstallTask* tasks, int taskCount) {
+    for (auto it = s_iconFailBackoff.begin(); it != s_iconFailBackoff.end(); ) {
+        bool exists = false;
+        for (int k = 0; k < taskCount; k++) {
+            if (tasks[k].taskId == it->first && it->second.path == tasks[k].iconPath) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) it = s_iconFailBackoff.erase(it);
+        else ++it;
+    }
 }
 
 static void DrawQueueTab(
@@ -631,16 +705,32 @@ static void DrawQueueTab(
             scene->DrawRectangle(cols[c], rowY + 4, 1, l.rowH - 16, th->gridV);
         }
 
+        // Negative-cache corrupt/missing icons with backoff, pruned by UiRenderer_PruneIconFailCache & capped at 256
         int tid = st->tasks[i].taskId;
         auto icIt = iconCache.find(tid);
         if (icIt == iconCache.end() && strlen(st->tasks[i].iconPath) > 0) {
-            PNG* loaded = new PNG(st->tasks[i].iconPath);
-            if (loaded && loaded->data) {
-                iconCache[tid] = loaded;
-                icIt = iconCache.find(tid);
-            } else {
-                // Do not permanently cache NULL: icon file may finish extracting shortly
-                if (loaded) delete loaded;
+            uint64_t nowUs = sceKernelGetProcessTime();
+            auto fit = s_iconFailBackoff.find(tid);
+            if (fit != s_iconFailBackoff.end() && fit->second.path != st->tasks[i].iconPath) {
+                s_iconFailBackoff.erase(fit);
+                fit = s_iconFailBackoff.end();
+            }
+            bool canTry = (fit == s_iconFailBackoff.end()) || (fit->second.attempts < 5 && nowUs >= fit->second.nextRetryUs);
+            if (canTry) {
+                PNG* loaded = new PNG(st->tasks[i].iconPath);
+                if (loaded && loaded->data) {
+                    iconCache[tid] = loaded;
+                    s_iconFailBackoff.erase(tid);
+                    icIt = iconCache.find(tid);
+                } else {
+                    if (loaded) delete loaded;
+                    if (s_iconFailBackoff.size() >= 256 && fit == s_iconFailBackoff.end()) {
+                        s_iconFailBackoff.erase(s_iconFailBackoff.begin());
+                    }
+                    int nextAtt = (fit == s_iconFailBackoff.end()) ? 1 : (fit->second.attempts + 1);
+                    uint64_t backoffUs = 5000000ULL * (uint64_t)(1 << (nextAtt - 1));
+                    s_iconFailBackoff[tid] = { nowUs + backoffUs, nextAtt, std::string(st->tasks[i].iconPath) };
+                }
             }
         }
         PNG* ic = (icIt != iconCache.end()) ? icIt->second : NULL;
@@ -839,11 +929,11 @@ static void DrawOverlaysAndFooter(
     const UiRenderState* st,
     std::map<int, PNG*>& iconCache)
 {
-    // Frosted translucent STORM MONOLITH footer bar (56px, a=224) + top specular highlight & border
+    // Frosted translucent STORM PRISM footer bar (56px, a=224) + top specular highlight & border
     scene->DrawRectangle(0, FRAME_HEIGHT - 56, FRAME_WIDTH, 56, Color(th->header.r, th->header.g, th->header.b, 224));
     scene->DrawRectangle(0, FRAME_HEIGHT - 56, FRAME_WIDTH, 1, th->border);
-    scene->DrawRectangle(0, FRAME_HEIGHT - 55, FRAME_WIDTH, 1, th->isLight ? Color(255, 255, 255, 160) : Color(255, 255, 255, 28));
-    fonts->small->DrawTextClipped(scene, 48, FRAME_HEIGHT - 38, FRAME_WIDTH - 96, Loc(STR_CONTROLS_HINT), th->text);
+    scene->DrawRectangle(0, FRAME_HEIGHT - 55, FRAME_WIDTH, 1, th->isLight ? Color(255, 255, 255, 160) : Color(196, 181, 253, 42));
+    fonts->bold->DrawTextClipped(scene, 48, FRAME_HEIGHT - 38, FRAME_WIDTH - 96, Loc(STR_CONTROLS_HINT), th->text);
 
     if (st->showMenu) {
         scene->DrawRectangle(0, 0, FRAME_WIDTH, FRAME_HEIGHT, Color(0, 0, 0, 175));

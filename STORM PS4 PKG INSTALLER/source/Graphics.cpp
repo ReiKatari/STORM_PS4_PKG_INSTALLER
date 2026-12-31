@@ -30,11 +30,11 @@ static inline uint32_t BlendPixel(uint32_t dst, uint8_t r, uint8_t g, uint8_t b,
     return 0x80000000u | (out_r << 16) | (out_g << 8) | out_b;
 }
 
-// Shared PS4 system Unicode fallback fonts (deferred until after first flip + splash hide, capped <= 24 MB)
-#define MAX_FALLBACK_FONTS 2
-#define MAX_FALLBACK_TOTAL_BYTES (24 * 1024 * 1024)
+// Shared PS4 system Unicode fallback fonts (deferred until after first flip + splash hide, capped <= 32 MB)
+#define MAX_FALLBACK_FONTS 6
+#define MAX_FALLBACK_TOTAL_BYTES (32 * 1024 * 1024)
 static stbtt_fontinfo s_fbInfos[MAX_FALLBACK_FONTS];
-static uint8_t* s_fbBufs[MAX_FALLBACK_FONTS] = { NULL, NULL };
+static uint8_t* s_fbBufs[MAX_FALLBACK_FONTS] = { NULL, NULL, NULL, NULL, NULL, NULL };
 static int s_fbCount = 0;
 static bool s_fbTried = false;
 static bool s_fbEnabled = false;
@@ -55,13 +55,27 @@ static void EnsureFallbackFontsLoaded() {
         "/preinst/common/font/DFHEI5-SONY.ttf",
         "/preinst/common/font/SST-Arabic-Roman.ttf",
         "/preinst/common/font/n023055m.ttf",
+        "/preinst/common/font/SST-Devanagari-Regular.ttf",
+        "/preinst/common/font/SST-Bengali-Regular.ttf",
         "/system_ex/common_ex/font/DFHEI5-SONY.ttf",
         "/system_ex/common_ex/font/SST-Arabic-Roman.ttf",
+        "/system_ex/common_ex/font/SST-Devanagari-Regular.ttf",
+        "/system_ex/common_ex/font/SST-Bengali-Regular.ttf",
         "/system/common/font/DFHEI5-SONY.ttf",
+        "/system/common/font/SST-Devanagari-Regular.ttf",
+        "/system/common/font/SST-Bengali-Regular.ttf",
         NULL
     };
+    const char* loadedBasenames[MAX_FALLBACK_FONTS] = { NULL };
     size_t totalBytes = 0;
     for (int i = 0; candidates[i] != NULL && s_fbCount < MAX_FALLBACK_FONTS; i++) {
+        const char* slash = strrchr(candidates[i], '/');
+        const char* base = slash ? (slash + 1) : candidates[i];
+        bool dup = false;
+        for (int j = 0; j < s_fbCount; j++) {
+            if (loadedBasenames[j] && strcmp(loadedBasenames[j], base) == 0) { dup = true; break; }
+        }
+        if (dup) continue;
         FILE* f = fopen(candidates[i], "rb");
         if (!f) continue;
         if (fseek(f, 0, SEEK_END) != 0) {
@@ -82,6 +96,7 @@ static void EnsureFallbackFontsLoaded() {
         if ((long)fread(buf, 1, (size_t)sz, f) == sz &&
             stbtt_InitFont(&s_fbInfos[s_fbCount], buf, stbtt_GetFontOffsetForIndex(buf, 0))) {
             s_fbBufs[s_fbCount] = buf;
+            loadedBasenames[s_fbCount] = base;
             s_fbCount++;
             totalBytes += (size_t)sz;
             fclose(f);
@@ -226,6 +241,20 @@ static uint32_t MirrorBracket(uint32_t cp) {
 static void ShapeVisualCodepoints(const char* text, std::vector<uint32_t>& out) {
     out.clear();
     if (!text) return;
+
+    // Fast path for pure ASCII strings (skips RTL/Arabic shaping completely)
+    bool allAscii = true;
+    const unsigned char* s = (const unsigned char*)text;
+    size_t len = 0;
+    while (s[len] != 0) {
+        if (s[len] >= 0x80u) { allAscii = false; break; }
+        len++;
+    }
+    if (allAscii) {
+        out.resize(len);
+        for (size_t i = 0; i < len; i++) out[i] = (uint32_t)s[i];
+        return;
+    }
 
     std::vector<uint32_t> raw;
     raw.reserve(64);
@@ -501,12 +530,23 @@ const CachedGlyph* Font::GetGlyph(uint32_t cp) {
     if (it != glyphCache.end()) {
         return &it->second;
     }
-    // Cap cache size to avoid unbounded memory growth on CJK titles
-    if (glyphCache.size() > 1024) {
-        for (auto& kv : glyphCache) {
-            if (kv.second.bitmap) free(kv.second.bitmap);
+    // Bounded half-eviction (keeps ASCII & common UI glyphs hot instead of full cache wipe)
+    if (glyphCache.size() >= 2048) {
+        size_t target = 1024;
+        for (auto it = glyphCache.begin(); it != glyphCache.end() && glyphCache.size() > target; ) {
+            if (it->first >= 0x0080u) {
+                if (it->second.bitmap) free(it->second.bitmap);
+                it = glyphCache.erase(it);
+            } else {
+                ++it;
+            }
         }
-        glyphCache.clear();
+        if (glyphCache.size() >= 2048) {
+            for (auto& kv : glyphCache) {
+                if (kv.second.bitmap) free(kv.second.bitmap);
+            }
+            glyphCache.clear();
+        }
     }
 
     CachedGlyph g;
@@ -698,6 +738,7 @@ Scene2D::Scene2D(int w, int h, int pixelDepth) {
     flipQueue = 0;
     videoMem = NULL;
     frameBuffers = NULL;
+    shadowBuffer = NULL;
     memset(&attr, 0, sizeof(attr));
     frameBufferSize = 0;
     frameBufferCount = 0;
@@ -720,6 +761,10 @@ void Scene2D::Cleanup() {
     if (frameBuffers) {
         free(frameBuffers);
         frameBuffers = NULL;
+    }
+    if (shadowBuffer) {
+        free(shadowBuffer);
+        shadowBuffer = NULL;
     }
     if (videoMem && directMemAllocationSize > 0) {
         sceKernelMunmap(videoMem, directMemAllocationSize);
@@ -790,6 +835,16 @@ bool Scene2D::Init(size_t memSize, int numFrameBuffers) {
     }
 
     activeFrameBufferIdx = 0;
+    size_t shadowBytes = (size_t)width * (size_t)height * (size_t)depth;
+    void* alignedPtr = NULL;
+    if (posix_memalign(&alignedPtr, 64, shadowBytes) == 0 && alignedPtr) {
+        shadowBuffer = (uint32_t*)alignedPtr;
+        memset(shadowBuffer, 0, shadowBytes);
+        Log("Graphics: allocated 64B-aligned CPU shadow backbuffer (%zu bytes)", shadowBytes);
+    } else {
+        shadowBuffer = NULL;
+        Log("Graphics: shadow backbuffer fallback to direct video memory");
+    }
     FrameBufferClear();
     return true;
 }
@@ -864,6 +919,9 @@ bool Scene2D::SubmitFlip(int frameID) {
         lastFlipResult = -1;
         return false;
     }
+    if (shadowBuffer && frameBuffers && frameBuffers[activeFrameBufferIdx]) {
+        memcpy(frameBuffers[activeFrameBufferIdx], shadowBuffer, (size_t)width * (size_t)height * (size_t)depth);
+    }
     int rc = sceVideoOutSubmitFlip(video, activeFrameBufferIdx, ORBIS_VIDEO_OUT_FLIP_VSYNC, 0);
     lastFlipResult = rc;
     if (rc < 0) {
@@ -896,20 +954,20 @@ void Scene2D::FrameWait(int frameID) {
 void Scene2D::FrameBufferSwap() {}
 
 void Scene2D::FrameBufferClear() {
-    uint32_t* buf = (uint32_t*)frameBuffers[activeFrameBufferIdx];
+    uint32_t* buf = GetActiveBuffer();
     memset(buf, 0, (size_t)width * height * sizeof(uint32_t));
 }
 
 void Scene2D::FrameBufferFill(Color color) {
     uint32_t val = 0x80000000u | ((uint32_t)color.r << 16) | ((uint32_t)color.g << 8) | color.b;
-    uint32_t *buf = (uint32_t*)frameBuffers[activeFrameBufferIdx];
+    uint32_t *buf = GetActiveBuffer();
     int count = width * height;
     for (int i = 0; i < count; i++) buf[i] = val;
 }
 
 void Scene2D::BlitBuffer(const uint32_t* src, int srcW, int srcH) {
     if (!src) return;
-    uint32_t* dst = (uint32_t*)frameBuffers[activeFrameBufferIdx];
+    uint32_t* dst = GetActiveBuffer();
     if (srcW == width && srcH == height) {
         memcpy(dst, src, (size_t)width * height * sizeof(uint32_t));
         return;
@@ -923,7 +981,7 @@ void Scene2D::BlitBuffer(const uint32_t* src, int srcW, int srcH) {
 
 void Scene2D::DrawPixel(int x, int y, Color color) {
     if (x < 0 || x >= width || y < 0 || y >= height) return;
-    uint32_t *buf = (uint32_t*)frameBuffers[activeFrameBufferIdx];
+    uint32_t *buf = GetActiveBuffer();
     uint32_t offset = (uint32_t)(y * width + x);
     buf[offset] = BlendPixel(buf[offset], color.r, color.g, color.b, color.a);
 }
@@ -936,7 +994,7 @@ void Scene2D::DrawRectangle(int x, int y, int w, int h, Color color) {
     if (y + h > height) h = height - y;
     if (w <= 0 || h <= 0) return;
 
-    uint32_t* buffer = (uint32_t*)this->frameBuffers[this->activeFrameBufferIdx];
+    uint32_t* buffer = GetActiveBuffer();
     if (color.a < 255) {
         uint32_t a = color.a;
         uint32_t inv = 255u - a;
@@ -1043,6 +1101,7 @@ void Scene2D::DrawRoundedOutline(int x, int y, int w, int h, int radius, int thi
 
 PNG::PNG(const char *path) {
     int n;
+    this->thumb72 = NULL;
     this->data = (uint32_t*)stbi_load(path, &this->width, &this->height, &n, 4);
     if (!this->data) {
         Log("PNG: Failed to load %s - %s", path, stbi_failure_reason());
@@ -1051,10 +1110,12 @@ PNG::PNG(const char *path) {
 
 PNG::PNG(const uint8_t *buffer, int size) {
     int n;
+    this->thumb72 = NULL;
     this->data = (uint32_t*)stbi_load_from_memory(buffer, size, &this->width, &this->height, &n, 4);
 }
 
 PNG::~PNG() {
+    if (this->thumb72) { free(this->thumb72); this->thumb72 = NULL; }
     if (this->data) stbi_image_free(this->data);
 }
 
@@ -1088,6 +1149,65 @@ void PNG::Draw(Scene2D *scene, int x, int y, int w, int h) {
     uint32_t* fb = scene->GetActiveBuffer();
     const int fbW = scene->GetWidth();
     const int fbH = scene->GetHeight();
+    if (w == 72 && h == 72 && this->width > 0 && this->height > 0) {
+        if (!this->thumb72) {
+            this->thumb72 = (uint32_t*)malloc(72u * 72u * sizeof(uint32_t));
+            if (this->thumb72) {
+                // Box-averaged 72x72 pre-scale once on first queue render (keeps original data crisp for 512x512 fullscreen!)
+                for (int dy = 0; dy < 72; dy++) {
+                    int y0 = (dy * this->height) / 72;
+                    int y1 = ((dy + 1) * this->height) / 72;
+                    if (y1 <= y0) y1 = y0 + 1;
+                    if (y1 > this->height) y1 = this->height;
+                    for (int dx = 0; dx < 72; dx++) {
+                        int x0 = (dx * this->width) / 72;
+                        int x1 = ((dx + 1) * this->width) / 72;
+                        if (x1 <= x0) x1 = x0 + 1;
+                        if (x1 > this->width) x1 = this->width;
+                        uint32_t sr = 0, sg = 0, sb = 0, sa = 0, cnt = 0;
+                        for (int sy = y0; sy < y1; sy++) {
+                            const uint32_t* row = this->data + sy * this->width;
+                            for (int sx = x0; sx < x1; sx++) {
+                                uint32_t p = row[sx];
+                                uint32_t a = (p >> 24) & 0xFFu;
+                                sr += (p & 0xFFu) * a;
+                                sg += ((p >> 8) & 0xFFu) * a;
+                                sb += ((p >> 16) & 0xFFu) * a;
+                                sa += a;
+                                cnt++;
+                            }
+                        }
+                        if (sa == 0 || cnt == 0) {
+                            this->thumb72[dy * 72 + dx] = 0;
+                        } else {
+                            uint32_t outA = sa / cnt;
+                            uint32_t outR = sr / sa;
+                            uint32_t outG = sg / sa;
+                            uint32_t outB = sb / sa;
+                            this->thumb72[dy * 72 + dx] = (outA << 24) | (outB << 16) | (outG << 8) | outR;
+                        }
+                    }
+                }
+            }
+        }
+        if (this->thumb72) {
+            int startX = (x < 0) ? -x : 0;
+            int startY = (y < 0) ? -y : 0;
+            int endX = (x + 72 > fbW) ? (fbW - x) : 72;
+            int endY = (y + 72 > fbH) ? (fbH - y) : 72;
+            for (int dy = startY; dy < endY; dy++) {
+                uint32_t* dstRow = fb + (y + dy) * fbW + x;
+                const uint32_t* srcRow = this->thumb72 + dy * 72;
+                for (int dx = startX; dx < endX; dx++) {
+                    uint32_t p = srcRow[dx];
+                    uint8_t a = (p >> 24) & 0xFF;
+                    if (a == 0) continue;
+                    dstRow[dx] = BlendPixel(dstRow[dx], p & 0xFF, (p >> 8) & 0xFF, (p >> 16) & 0xFF, a);
+                }
+            }
+            return;
+        }
+    }
     for (int dy = 0; dy < h; dy++) {
         int py = y + dy;
         if (py < 0 || py >= fbH) continue;

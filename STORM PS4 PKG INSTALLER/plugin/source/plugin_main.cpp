@@ -194,24 +194,25 @@ static void* DaemonMainThread(void* arg) {
     WebServer_SetInstaller(s_daemonInstaller);
     WebServer_SetLocalIp(ipAddr);
 
-    int srvRet = WebServer_Start(DAEMON_PORT_PRIMARY, DAEMON_PORT_RPI, DAEMON_PORT_PKGFLOW);
+    int srvRet = -1;
+    while (s_daemonRunning.load(std::memory_order_acquire)) {
+        srvRet = WebServer_Start(DAEMON_PORT_PRIMARY, DAEMON_PORT_RPI, DAEMON_PORT_PKGFLOW);
+        if (srvRet == 0 && WebServer_IsPrimaryPortActive()) break;
+        if (srvRet == 0) {
+            // Release partial listeners so retry can bind primary :12813 cleanly
+            WebServer_Stop();
+            srvRet = -1;
+        }
+        Log("Daemon: primary port %d unavailable (%d), retrying in 2s while foreground app holds port...", DAEMON_PORT_PRIMARY, srvRet);
+        for (int s = 0; s < 20 && s_daemonRunning.load(std::memory_order_acquire); s++) {
+            Thread_Sleep(100);
+        }
+    }
     Log("Daemon: WebServer_Start = %d (ip=%s)", srvRet, ipAddr);
     if (srvRet != 0) {
-        Log("Daemon: WebServer_Start failed (%d), exiting DaemonMainThread cleanly", srvRet);
+        // Leave cleanup & s_daemonStarted reset solely to module_stop() to avoid unload race
+        Log("Daemon: WebServer_Start stopped before primary bind (%d), exiting DaemonMainThread", srvRet);
         s_daemonRunning.store(false, std::memory_order_release);
-        WebServer_SetInstaller(nullptr);
-        if (s_daemonInstaller) {
-            delete s_daemonInstaller;
-            s_daemonInstaller = nullptr;
-        }
-        HttpHelper_Term();
-        if (s_netPoolId >= 0) {
-            sceNetPoolDestroy(s_netPoolId);
-            s_netPoolId = -1;
-        }
-        if (s_ownsLockFile.exchange(false, std::memory_order_acq_rel)) {
-            unlink(DAEMON_LOCK_PATH);
-        }
         return nullptr;
     }
 
@@ -307,18 +308,21 @@ int32_t module_stop(size_t argc, const void* args) {
     }
 
     s_daemonRunning.store(false, std::memory_order_release);
+    WebServer_SetInstaller(nullptr);
     WebServer_RequestStop();
+    WebServer_Stop();
 
     if (s_hasMainThread) {
         pthread_join(s_mainThread, nullptr);
         s_hasMainThread = false;
     }
 
-    WebServer_WaitForDrain(5000);
-    WebServer_SetInstaller(nullptr);
-    if (s_daemonInstaller) {
+    bool drained = WebServer_WaitForDrain(5000);
+    if (drained && s_daemonInstaller) {
         delete s_daemonInstaller;
         s_daemonInstaller = nullptr;
+    } else if (!drained) {
+        Log("Daemon: WebServer_WaitForDrain timed out; skipping Installer delete to avoid UAF");
     }
 
     HttpHelper_Term();

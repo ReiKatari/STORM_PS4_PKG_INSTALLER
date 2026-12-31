@@ -1,22 +1,23 @@
-/* STORM PS4 PKG INSTALLER - Canonical STORM MONOLITH (4.0.0) Token Specification
-   Synced 1-to-1 with source/UiRenderer.cpp (13 themes, 13 accents, 11 Law-61 --ico-* tokens, Century Gothic, 22x22 optical dot-field). */
+/* STORM PS4 PKG INSTALLER - Canonical STORM PRISM (5.0.0) Token Specification
+   Synced 1-to-1 with source/UiRenderer.cpp (13 themes, STORM MIDNIGHT default, 13 accents, 11 Law-61 --ico-* tokens, Century Gothic, 22x22 optical dot-field). */
 :root {
   --font-family: "Century Gothic", "Trebuchet MS", sans-serif;
   --f-width: 1px;
-  --f-top: rgba(255, 255, 255, 0.28);
-  --f-left: rgba(255, 255, 255, 0.20);
+  --f-top: rgba(186, 198, 255, 0.30);
+  --f-left: rgba(186, 198, 255, 0.22);
   --f-right: rgba(5, 3, 14, 0.72);
   --f-bot: rgba(4, 2, 12, 0.84);
   --f-in-top: rgba(255, 255, 255, 0.11);
   --f-in-bot: rgba(0, 0, 0, 0.34);
-  --f-outer: rgba(255, 255, 255, 0.12);
-  /* STORM MONOLITH (4.0.0) Frosted Obsidian & Optical Dot-Field Tokens */
+  --f-outer: rgba(186, 198, 255, 0.14);
+  /* STORM PRISM (5.0.0) Frosted Glass, Specular Rim & Optical Dot-Field Tokens */
   --st-glass-blur: 18px;
-  --st-pane-bg: rgba(12, 16, 24, 0.88);
-  --st-module-bg: rgba(14, 18, 28, 0.82);
+  --st-specular-rim: rgba(196, 181, 253, 0.22);
+  --st-pane-bg: rgba(18, 16, 48, 0.88);
+  --st-module-bg: rgba(24, 22, 62, 0.82);
   --st-line: rgba(255, 255, 255, 0.08);
   --st-line-hi: rgba(255, 255, 255, 0.14);
-  --st-rim-top: rgba(255, 255, 255, 0.11);
+  --st-rim-top: rgba(196, 181, 253, 0.22);
   --st-stage-dot: rgba(255, 255, 255, 0.055);
   /* 13 Canonical Accents */
   --acc-violet: #8b5cf6;
@@ -46,7 +47,7 @@
   --ico-pink: #f472b6;
 }
 
-/* 13 Canonical STORM MONOLITH (4.0.0) Themes (exact parity with UiRenderer.cpp s_themes[] & design_system_manifest.json) */
+/* 13 Canonical STORM PRISM (5.0.0) Themes (exact parity with UiRenderer.cpp s_themes[] & design_system_manifest.json) */
 body.theme-day { --bg: #f8fafd; --bg-2: #edf2f8; --surface: rgba(255, 255, 255, 0.96); --surface-2: rgba(241, 245, 251, 0.96); --surface-solid: #ffffff; --hover: #e6edf7; --text: #000000; --label: #000000; --muted: #000000; --f-width: 1px; --f-top: #ffffff; --f-left: #f8fafc; --f-outer: rgba(15, 23, 42, 0.16); --st-stage-dot: rgba(15, 23, 42, 0.085); --ico-violet: #6d28d9; --ico-indigo: #4338ca; --ico-sky: #0369a1; --ico-cyan: #0e7490; --ico-teal: #0f766e; --ico-emerald: #047857; --ico-lime: #3f6212; --ico-amber: #b45309; --ico-orange: #c2410c; --ico-rose: #be123c; --ico-pink: #be185d; }
 body.theme-night { --bg: #06070a; --bg-2: #0d1016; --surface: rgba(18, 22, 31, 0.92); --surface-2: rgba(27, 33, 46, 0.84); --surface-solid: #12161f; --hover: #242c3d; --text: #ffffff; --muted: #ffffff; --f-width: 1px; --f-top: rgba(255, 255, 255, 0.28); --f-left: rgba(255, 255, 255, 0.20); --f-outer: rgba(255, 255, 255, 0.12); }
 body.theme-midnight { --bg: #0a091c; --bg-2: #121030; --surface: rgba(24, 22, 62, 0.92); --surface-2: rgba(34, 31, 84, 0.82); --surface-solid: #18163e; --hover: #2d296b; --text: #ffffff; --muted: #ffffff; --f-width: 1px; --f-top: rgba(186, 198, 255, 0.30); --f-left: rgba(186, 198, 255, 0.22); --f-outer: rgba(186, 198, 255, 0.14); }

@@ -15,6 +15,7 @@ int WebServer_GetPrimaryPort();
 int WebServer_GetRpiPort();
 int WebServer_GetPkgFlowPort();
 int WebServer_GetDiscoveryPort();
+bool WebServer_IsPrimaryPortActive();
 bool WebServer_IsRpiPortActive();
 bool WebServer_IsPkgFlowPortActive();
 bool WebServer_IsDiscoveryActive();
@@ -27,7 +28,7 @@ void WebServer_SetDiagState(bool hasGraphics, int graphicsError, bool firstFlipD
 bool WebServer_GetLastSender(char* ip, size_t len, int* port);
 void WebServer_RequestStop();
 void WebServer_Stop();
-void WebServer_WaitForDrain(int timeoutMs);
+bool WebServer_WaitForDrain(int timeoutMs);
 bool WebServer_IsRunning();
 const char* WebServer_GetLastError();
 

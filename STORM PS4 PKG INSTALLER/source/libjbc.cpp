@@ -5,6 +5,9 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <string.h>
+#include <dirent.h>
+#include <signal.h>
+#include <setjmp.h>
 #include <sys/stat.h>
 
 // Global function pointers for legacy libjbc.prx
@@ -57,13 +60,39 @@ static orbis_syscall_fn_t ResolveLibkernelSyscall() {
     return s_libkernelSyscall;
 }
 
-// Route syscalls through libkernel.sprx so non-GoldHEN environments (PS4HEN/Mira/HenVTX) never trap with SIGSYS.
+static sigjmp_buf s_jbcSigsysJmp;
+static volatile sig_atomic_t s_jbcInSigsysProbe = 0;
+
+static void JbcSigsysHandler(int sig) {
+    (void)sig;
+    if (s_jbcInSigsysProbe) {
+        siglongjmp(s_jbcSigsysJmp, 1);
+    }
+}
+
+// Route syscalls through libkernel.sprx with SIGSYS guard so non-GoldHEN environments (PS4HEN/Mira/HenVTX) never trap.
 static int64_t StormOrbisSyscall3(int64_t num, int64_t a1, int64_t a2, int64_t a3) {
     orbis_syscall_fn_t fn = ResolveLibkernelSyscall();
-    if (fn) {
-        return fn(num, a1, a2, a3);
+    if (!fn) return -ENOSYS;
+    struct sigaction saNew, saOld;
+    memset(&saNew, 0, sizeof(saNew));
+    saNew.sa_handler = JbcSigsysHandler;
+    sigemptyset(&saNew.sa_mask);
+    int saInstalled = (sigaction(SIGSYS, &saNew, &saOld) == 0);
+    int64_t res = -ENOSYS;
+    if (saInstalled) {
+        s_jbcInSigsysProbe = 1;
+        if (sigsetjmp(s_jbcSigsysJmp, 1) == 0) {
+            res = fn(num, a1, a2, a3);
+        } else {
+            res = -ENOSYS;
+        }
+        s_jbcInSigsysProbe = 0;
+        sigaction(SIGSYS, &saOld, nullptr);
+    } else {
+        res = fn(num, a1, a2, a3);
     }
-    return -ENOSYS;
+    return res;
 }
 
 static bool ProbeRealUserFs() {
@@ -139,23 +168,27 @@ int jbc_escape_sandbox() {
         return 0;
     }
 
-    // 2. Primary: GoldHEN SDK syscall 500 (firmware-agnostic: FW 5.05 through 12.52 / 14.05+)
-    int64_t ghVer = StormOrbisSyscall3(GOLDHEN_SYSCALL_SDK_CMD, GOLDHEN_SDK_CMD_VERSION, 0, 0);
-    Log("Sandbox: GoldHEN sys_sdk_version() = 0x%llX", (unsigned long long)ghVer);
-    if (ghVer >= 0x100 && ghVer < 0x1000000) {
-        memset(&s_ghBackup, 0, sizeof(s_ghBackup));
-        int64_t jbRet = StormOrbisSyscall3(
-            GOLDHEN_SYSCALL_SDK_CMD,
-            GOLDHEN_SDK_CMD_JAILBREAK,
-            (int64_t)(uintptr_t)&s_ghBackup,
-            0);
-        Log("Sandbox: GoldHEN sys_sdk_jailbreak() = %lld (fsOk=%d)",
-            (long long)jbRet, ProbeRealUserFs() ? 1 : 0);
-        if (jbRet == 0) {
-            s_ghElevated = true;
-            s_escapeMethod = "goldhen_sdk";
-            pthread_mutex_unlock(&s_jbcMutex);
-            return 0;
+    // 2. Primary: GoldHEN SDK syscall 500 (ONLY probe if /data/GoldHEN exists to avoid SIGSYS on non-GoldHEN HENs)
+    DIR* ghDir = opendir("/data/GoldHEN");
+    if (ghDir) {
+        closedir(ghDir);
+        int64_t ghVer = StormOrbisSyscall3(GOLDHEN_SYSCALL_SDK_CMD, GOLDHEN_SDK_CMD_VERSION, 0, 0);
+        Log("Sandbox: GoldHEN sys_sdk_version() = 0x%llX", (unsigned long long)ghVer);
+        if (ghVer >= 0x100 && ghVer < 0x1000000) {
+            memset(&s_ghBackup, 0, sizeof(s_ghBackup));
+            int64_t jbRet = StormOrbisSyscall3(
+                GOLDHEN_SYSCALL_SDK_CMD,
+                GOLDHEN_SDK_CMD_JAILBREAK,
+                (int64_t)(uintptr_t)&s_ghBackup,
+                0);
+            Log("Sandbox: GoldHEN sys_sdk_jailbreak() = %lld (fsOk=%d)",
+                (long long)jbRet, ProbeRealUserFs() ? 1 : 0);
+            if (jbRet == 0) {
+                s_ghElevated = true;
+                s_escapeMethod = "goldhen_sdk";
+                pthread_mutex_unlock(&s_jbcMutex);
+                return 0;
+            }
         }
     }
     pthread_mutex_unlock(&s_jbcMutex);

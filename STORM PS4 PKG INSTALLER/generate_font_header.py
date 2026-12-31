@@ -1,6 +1,5 @@
 
 import os
-import sys
 
 def convert_file(input_path, output_path, var_name):
     try:
@@ -26,4 +25,6 @@ def convert_file(input_path, output_path, var_name):
         
     print(f"Done: {output_path}")
 
-convert_file(r'f:\MY SOFT\STORM PS4 PKG INSTALLER\assets\centurygothic.ttf', r'f:\MY SOFT\STORM PS4 PKG INSTALLER\include\font_data.h', 'century_gothic_ttf')
+base = os.path.dirname(os.path.abspath(__file__))
+convert_file(os.path.join(base, 'assets', 'centurygothic.ttf'), os.path.join(base, 'include', 'font_data.h'), 'century_gothic_ttf')
+convert_file(os.path.join(base, 'assets', 'centurygothic_bold.ttf'), os.path.join(base, 'include', 'font_data_bold.h'), 'century_gothic_bold_ttf')

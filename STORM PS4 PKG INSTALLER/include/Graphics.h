@@ -37,6 +37,7 @@ private:
     void *videoMem;
 
     char **frameBuffers;
+    uint32_t *shadowBuffer;
     OrbisKernelEqueue flipQueue;
     OrbisVideoOutBufferAttribute attr;
 
@@ -68,7 +69,7 @@ public:
     void BlitBuffer(const uint32_t* src, int srcW, int srcH);
 
     inline uint32_t* GetActiveBuffer() const {
-        return (uint32_t*)frameBuffers[activeFrameBufferIdx];
+        return shadowBuffer ? shadowBuffer : (uint32_t*)frameBuffers[activeFrameBufferIdx];
     }
     inline int GetWidth() const { return width; }
     inline int GetHeight() const { return height; }
@@ -122,6 +123,7 @@ class PNG {
 public:
     int width, height;
     uint32_t *data;
+    uint32_t *thumb72;
 
     PNG(const char *path);
     PNG(const uint8_t *buffer, int size);

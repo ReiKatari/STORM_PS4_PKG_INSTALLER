@@ -1,4 +1,4 @@
-// STORM PS4 PKG INSTALLER - STORM MONOLITH (4.0.0) Native 1080p 60 FPS UI, 13 Themes, 13 Accents, Live Temps, USB Browser, PC Catalog
+// STORM PS4 PKG INSTALLER - STORM PRISM (5.0.0) Native 1080p 60 FPS UI, 13 Themes, 13 Accents, Live Temps, USB Browser, PC Catalog
 #include "../include/Graphics.h"
 #include "../include/UiRenderer.h"
 #include "../include/Installer.h"
@@ -28,6 +28,10 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <dlfcn.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <map>
 
 struct alignas(8) StormSysServiceEvent {
@@ -184,10 +188,12 @@ static void* TelemetryThread(void* arg) {
 
         int tCount = 0;
         if (s_globalInstaller && s_globalInstaller->IsInitialized()) {
+            // Poll BGFT task progress BEFORE pruning removed records so completed tasks stay visible
+            tCount = s_globalInstaller->GetTasks(localTasks, MAX_TASKS);
             if (s_daemonAttached && !s_appSuspended && (tick % 8 == 0)) {
                 s_globalInstaller->ReloadPersistedTasks();
+                tCount = s_globalInstaller->GetTasks(localTasks, MAX_TASKS);
             }
-            tCount = s_globalInstaller->GetTasks(localTasks, MAX_TASKS);
         }
 
         StorageInfo localVols[MAX_STORAGE_VOLUMES];
@@ -267,19 +273,23 @@ static bool HasPkgExtension(const char* name) {
             tolower((unsigned char)name[len - 1]) == 'g');
 }
 
-static void ScanUsbDir(const char* dirPath, UsbPkgEntry* out, int* count, int maxCount, int depth) {
-    if (!dirPath || *count >= maxCount || depth > 1) return;
+static void ScanUsbDir(const char* dirPath, UsbPkgEntry* out, int* count, int maxCount, int depth, int* visitedTotal) {
+    if (!dirPath || *count >= maxCount || depth > 4 || (visitedTotal && *visitedTotal >= 2048)) return;
     DIR* d = opendir(dirPath);
     if (!d) return;
     struct dirent* e;
-    while ((e = readdir(d)) != NULL && *count < maxCount) {
+    int visited = 0;
+    while ((e = readdir(d)) != NULL && *count < maxCount && visited < 1024 && (!visitedTotal || *visitedTotal < 2048)) {
+        visited++;
+        if (visitedTotal) (*visitedTotal)++;
         if (e->d_name[0] == '.') continue;
         char fullPath[512];
-        snprintf(fullPath, sizeof(fullPath), "%s/%s", dirPath, e->d_name);
+        int pn = snprintf(fullPath, sizeof(fullPath), "%s/%s", dirPath, e->d_name);
+        if (pn <= 0 || pn >= (int)sizeof(fullPath)) continue;
         struct stat st;
         if (stat(fullPath, &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) {
-            if (depth == 0) ScanUsbDir(fullPath, out, count, maxCount, depth + 1);
+            if (depth < 4) ScanUsbDir(fullPath, out, count, maxCount, depth + 1, visitedTotal);
         } else if (S_ISREG(st.st_mode) && HasPkgExtension(e->d_name)) {
             UsbPkgEntry* ent = &out[*count];
             strncpy(ent->path, fullPath, sizeof(ent->path) - 1);
@@ -303,8 +313,9 @@ static void* UsbScanThread(void* arg) {
     UsbPkgEntry* tmp = (UsbPkgEntry*)malloc(sizeof(UsbPkgEntry) * MAX_USB_PKGS);
     int count = 0;
     if (tmp) {
-        ScanUsbDir("/mnt/usb0", tmp, &count, MAX_USB_PKGS, 0);
-        ScanUsbDir("/mnt/usb1", tmp, &count, MAX_USB_PKGS, 0);
+        int visitedTotal = 0;
+        ScanUsbDir("/mnt/usb0", tmp, &count, MAX_USB_PKGS, 0, &visitedTotal);
+        ScanUsbDir("/mnt/usb1", tmp, &count, MAX_USB_PKGS, 0, &visitedTotal);
     }
     Log("ScanUsbPkgs: found %d pkg files", count);
 
@@ -481,11 +492,149 @@ static bool s_catalogFetching = false;
 static bool s_catalogConnected = false;
 static char s_catalogStatus[128] = {0};
 
+static bool LoadSenderFromIniOrDaemon(char* outIp, size_t ipSize, int* outPort) {
+    if (!outIp || ipSize == 0) return false;
+    outIp[0] = '\0';
+    if (outPort) *outPort = 0;
+    if (WebServer_GetLastSender(outIp, ipSize, outPort) && outIp[0]) {
+        return true;
+    }
+    if (s_daemonAttached) {
+        char statusBuf[2048];
+        char statusUrl[96];
+        snprintf(statusUrl, sizeof(statusUrl), "http://127.0.0.1:%d/api/status", PORT);
+        int got = HttpHelper_GetText(statusUrl, statusBuf, sizeof(statusBuf));
+        if (got > 0) {
+            char ipVal[32] = {0};
+            if (CatExtractString(statusBuf, "lastSenderIp", ipVal, sizeof(ipVal)) && ipVal[0]) {
+                strncpy(outIp, ipVal, ipSize - 1);
+                outIp[ipSize - 1] = '\0';
+                if (outPort) {
+                    const char* pk = strstr(statusBuf, "\"lastSenderPort\"");
+                    if (pk) {
+                        pk = strchr(pk, ':');
+                        if (pk) *outPort = atoi(pk + 1);
+                    }
+                }
+                return true;
+            }
+        }
+    }
+    FILE* sf = fopen("/data/sppi_sender.ini", "r");
+    if (sf) {
+        char line[128];
+        char ipVal[32] = {0};
+        int portVal = 0;
+        while (fgets(line, sizeof(line), sf)) {
+            if (strncmp(line, "ip=", 3) == 0) {
+                char* v = line + 3;
+                size_t l = strlen(v);
+                while (l > 0 && (v[l - 1] == '\r' || v[l - 1] == '\n' || v[l - 1] == ' ')) v[--l] = '\0';
+                if (l > 0 && strcmp(v, "0.0.0.0") != 0 && strcmp(v, "127.0.0.1") != 0) {
+                    strncpy(ipVal, v, sizeof(ipVal) - 1);
+                }
+            } else if (strncmp(line, "port=", 5) == 0) {
+                int p = atoi(line + 5);
+                if (p > 0 && p <= 65535) portVal = p;
+            }
+        }
+        fclose(sf);
+        if (ipVal[0]) {
+            strncpy(outIp, ipVal, ipSize - 1);
+            outIp[ipSize - 1] = '\0';
+            if (outPort) *outPort = portVal;
+            return true;
+        }
+    }
+    return false;
+}
+
+static int PostLocalDaemonInstall(const char* url, const char* title, uint64_t size) {
+    char escUrl[2200];
+    char escTitle[256];
+    Storm_JsonEscape(url, escUrl, sizeof(escUrl));
+    Storm_JsonEscape(title, escTitle, sizeof(escTitle));
+    char body[2600];
+    int blen = snprintf(body, sizeof(body),
+                        "{\"url\":\"%s\",\"title\":\"%s\",\"size\":%llu}",
+                        escUrl, escTitle, (unsigned long long)size);
+    if (blen <= 0 || blen >= (int)sizeof(body)) return -1;
+
+    int sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock < 0) return -2;
+#ifdef SO_NOSIGPIPE
+    int nosig = 1;
+    setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
+#endif
+    struct timeval tv;
+    tv.tv_sec = 4;
+    tv.tv_usec = 0;
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)PORT);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
+        close(sock);
+        return -3;
+    }
+
+    char req[3072];
+    int rlen = snprintf(req, sizeof(req),
+                        "POST /api/install HTTP/1.1\r\n"
+                        "Host: 127.0.0.1:%d\r\n"
+                        "Content-Type: application/json\r\n"
+                        "Content-Length: %d\r\n"
+                        "Connection: close\r\n\r\n%s",
+                        PORT, blen, body);
+    if (rlen <= 0 || rlen >= (int)sizeof(req)) {
+        close(sock);
+        return -1;
+    }
+#ifndef MSG_NOSIGNAL
+    int sendFlags = 0;
+#else
+    int sendFlags = MSG_NOSIGNAL;
+#endif
+    int sent = 0;
+    while (sent < rlen) {
+        ssize_t n = send(sock, req + sent, (size_t)(rlen - sent), sendFlags);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { close(sock); return -4; }
+        sent += (int)n;
+    }
+    char resp[1024];
+    int got = 0;
+    while (got < (int)sizeof(resp) - 1) {
+        ssize_t n = recv(sock, resp + got, sizeof(resp) - 1 - (size_t)got, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        got += (int)n;
+    }
+    resp[got] = '\0';
+    close(sock);
+    bool status200 = (strncmp(resp, "HTTP/1.0 200", 12) == 0 || strncmp(resp, "HTTP/1.1 200", 12) == 0) &&
+                     (resp[12] == ' ' || resp[12] == '\r' || resp[12] == '\n');
+    if (!status200) return -5;
+    const char* succVal = CatFindKeyValue(resp, "success");
+    if (succVal && strncasecmp(succVal, "false", 5) == 0) return -5;
+    const char* tkVal = CatFindKeyValue(resp, "task_id");
+    if (tkVal) {
+        int tid = atoi(tkVal);
+        if (tid >= 0) return tid;
+    }
+    if (succVal && strncasecmp(succVal, "true", 4) == 0) return 0;
+    return -5;
+}
+
 static void* CatalogFetchThread(void* arg) {
     (void)arg;
     char senderIp[32] = {0};
     int senderPort = 0;
-    bool hasSender = WebServer_GetLastSender(senderIp, sizeof(senderIp), &senderPort);
+    bool hasSender = LoadSenderFromIniOrDaemon(senderIp, sizeof(senderIp), &senderPort);
     if (!hasSender) {
         pthread_mutex_lock(&s_catalogMutex);
         s_catalogConnected = false;
@@ -590,7 +739,9 @@ struct CatalogInstallJob {
 
 static void* CatalogInstallThread(void* arg) {
     CatalogInstallJob* job = (CatalogInstallJob*)arg;
-    int res = job->installer->Install(job->url, job->title, job->size);
+    int res = s_daemonAttached
+        ? PostLocalDaemonInstall(job->url, job->title, job->size)
+        : job->installer->Install(job->url, job->title, job->size);
     s_forceTelemetryRefresh = true;
     char msg[192];
     if (res >= 0) snprintf(msg, sizeof(msg), "#%d %s", res, job->title);
@@ -636,7 +787,7 @@ int main() {
 
     sceKernelLoadStartModule("/app0/sce_module/libc.prx", 0, NULL, 0, NULL, NULL);
 
-    // 2. Auto-detect Orbis OS language + load saved HYPERION appearance (theme/accent)
+    // 2. Auto-detect Orbis OS language + load saved STORM PRISM appearance (theme/accent)
     Localization_Init();
     int themeIdx = 0;
     int accentIdx = 0;
@@ -721,7 +872,7 @@ int main() {
     // 9. Single clean startup notification
     char startupMsg[160];
     if (daemonAttached) {
-        snprintf(startupMsg, sizeof(startupMsg), "STORM PKG " APP_VERSION " - %s:%d (PRX BG) [%s]",
+        snprintf(startupMsg, sizeof(startupMsg), "STORM PKG " APP_VERSION " - %s:%d (Daemon) [%s]",
                  ipAddr, PORT, Localization_GetLanguageCode());
     } else {
         snprintf(startupMsg, sizeof(startupMsg), "STORM PKG " APP_VERSION " - %s:%d/%d/%d [%s]",
@@ -737,7 +888,7 @@ int main() {
         (sceSystemServiceReceiveEvent_t)ResolveSystemServiceSym("sceSystemServiceReceiveEvent");
     Log("Lifecycle: sceSystemServiceReceiveEvent = %p", (void*)fnReceiveEvent);
 
-    // 11. Load source background PNG & pre-bake for active HYPERION theme (kept for instant L3 theme switches)
+    // 11. Load source background PNG & pre-bake for active STORM PRISM theme (kept for instant L3 theme switches)
     const char* bgPaths[] = {
         "/mnt/sandbox/pfsmnt/SPPI01313-app0/assets/bg.png",
         "/mnt/sandbox/pfsmnt/SPPI01313-app0/sce_sys/pic1.png",
@@ -802,7 +953,9 @@ int main() {
     bool showFullscreenIcon = false;
 
     uint32_t lastBtns = 0;
-    int holdCounter = 0;
+    uint64_t repeatNextUs = 0;
+    uint32_t repeatBtn = 0;
+    uint64_t lastUiActivityUs = sceKernelGetProcessTime();
     int lastTaskCount = 0;
     int padRetryTick = 0;
     int padFailStreak = 0;
@@ -903,6 +1056,7 @@ int main() {
 
         if (taskCount != lastTaskCount) {
             PruneIconCache(iconCache, tasks, taskCount);
+            UiRenderer_PruneIconFailCache(tasks, taskCount);
         }
 
         pthread_mutex_lock(&s_usbMutex);
@@ -985,18 +1139,21 @@ int main() {
                 else if (activeTab == 2) StartCatalogFetch();
             }
 
+            uint64_t nowInputUs = sceKernelGetProcessTime();
             if (pressedEdges & ORBIS_PAD_BUTTON_DOWN) {
                 selectedRows[activeTab]++;
-                holdCounter = 0;
-            } else if (heldNow & ORBIS_PAD_BUTTON_DOWN) {
-                if (++holdCounter > 18) { selectedRows[activeTab]++; holdCounter = 12; }
+                repeatBtn = ORBIS_PAD_BUTTON_DOWN;
+                repeatNextUs = nowInputUs + 320000ULL;
             } else if (pressedEdges & ORBIS_PAD_BUTTON_UP) {
                 selectedRows[activeTab]--;
-                holdCounter = 0;
-            } else if (heldNow & ORBIS_PAD_BUTTON_UP) {
-                if (++holdCounter > 18) { selectedRows[activeTab]--; holdCounter = 12; }
-            } else {
-                holdCounter = 0;
+                repeatBtn = ORBIS_PAD_BUTTON_UP;
+                repeatNextUs = nowInputUs + 320000ULL;
+            } else if ((heldNow & repeatBtn) && repeatBtn != 0 && nowInputUs >= repeatNextUs) {
+                if (repeatBtn == ORBIS_PAD_BUTTON_DOWN) selectedRows[activeTab]++;
+                else if (repeatBtn == ORBIS_PAD_BUTTON_UP) selectedRows[activeTab]--;
+                repeatNextUs = nowInputUs + 90000ULL;
+            } else if (!(heldNow & (ORBIS_PAD_BUTTON_DOWN | ORBIS_PAD_BUTTON_UP))) {
+                repeatBtn = 0;
             }
 
             if (pressedEdges & ORBIS_PAD_BUTTON_L1) selectedRows[activeTab] -= rowsPerPage;
@@ -1079,7 +1236,7 @@ int main() {
                 Storm_ShowNotification(lm);
             }
 
-            // L3: Cycle 13 canonical STORM HYPERION 2026 themes live & persist
+            // L3: Cycle 13 canonical STORM PRISM themes live & persist
             if (pressedEdges & ORBIS_PAD_BUTTON_L3) {
                 themeIdx = (themeIdx + 1) % STORM_THEME_COUNT;
                 uiTheme = UiRenderer_GetTheme(themeIdx, accentIdx);
@@ -1094,7 +1251,7 @@ int main() {
                 Storm_ShowNotification(tm);
             }
 
-            // R3: Cycle 13 canonical STORM MONOLITH accents live, rebuild studio glow bgCache & persist
+            // R3: Cycle 13 canonical STORM PRISM accents live, rebuild studio glow bgCache & persist
             if (pressedEdges & ORBIS_PAD_BUTTON_R3) {
                 accentIdx = (accentIdx + 1) % STORM_ACCENT_COUNT;
                 uiTheme = UiRenderer_GetTheme(themeIdx, accentIdx);
@@ -1139,7 +1296,41 @@ int main() {
             }
             char lastSenderIp[32] = {0};
             if (!WebServer_GetLastSender(lastSenderIp, sizeof(lastSenderIp), NULL)) {
-                lastSenderIp[0] = '\0';
+                static uint64_t s_lastIniPollUs = 0;
+                static char s_cachedIniIp[32] = {0};
+                uint64_t nowPollUs = sceKernelGetProcessTime();
+                if (nowPollUs - s_lastIniPollUs >= 3000000ULL) {
+                    s_lastIniPollUs = nowPollUs;
+                    s_cachedIniIp[0] = '\0';
+                    FILE* sf = fopen("/data/sppi_sender.ini", "r");
+                    if (sf) {
+                        char ln[96];
+                        while (fgets(ln, sizeof(ln), sf)) {
+                            if (strncmp(ln, "ip=", 3) == 0) {
+                                char* v = ln + 3;
+                                size_t l = strlen(v);
+                                while (l > 0 && (v[l - 1] == '\r' || v[l - 1] == '\n' || v[l - 1] == ' ')) v[--l] = '\0';
+                                if (l > 0 && strcmp(v, "0.0.0.0") != 0 && strcmp(v, "127.0.0.1") != 0) {
+                                    strncpy(s_cachedIniIp, v, sizeof(s_cachedIniIp) - 1);
+                                }
+                            }
+                        }
+                        fclose(sf);
+                    }
+                }
+                strncpy(lastSenderIp, s_cachedIniIp, sizeof(lastSenderIp) - 1);
+            }
+
+            // Idle frame throttle: keep flipping on active input/transfers, throttle redraw after 2s idle
+            uint64_t nowFrameUs = sceKernelGetProcessTime();
+            bool hasMotionOrActivity = (pressedEdges != 0) || (activeBgftCount > 0) || usbScanning || catFetching || !splashHidden;
+            if (hasMotionOrActivity) {
+                lastUiActivityUs = nowFrameUs;
+            }
+            if (splashHidden && !hasMotionOrActivity && (nowFrameUs - lastUiActivityUs) > 2000000ULL && (frameID % 6) != 0) {
+                frameID++;
+                Thread_Sleep(16);
+                continue;
             }
 
             UiRenderState uiState;
@@ -1199,8 +1390,9 @@ int main() {
     if (telemetryThreadId >= 0) Thread_Join(telemetryThreadId);
     if (serverThreadId >= 0) Thread_Join(serverThreadId);
     if (workerThreadId >= 0) Thread_Join(workerThreadId);
+    WebServer_SetInstaller(NULL);
     WebServer_Stop();
-    WebServer_WaitForDrain(5000);
+    bool drained = WebServer_WaitForDrain(5000);
     int waitCycles = 0;
     while (true) {
         pthread_mutex_lock(&s_bgJobMutex);
@@ -1212,7 +1404,6 @@ int main() {
         }
         Thread_Sleep(20);
     }
-    WebServer_SetInstaller(NULL);
     HttpHelper_Term();
     if (padHandle >= 0) {
         scePadClose(padHandle);
@@ -1244,8 +1435,10 @@ int main() {
     pthread_mutex_lock(&s_bgJobMutex);
     int finalBgRem = s_activeBgJobs;
     pthread_mutex_unlock(&s_bgJobMutex);
-    if (finalBgRem == 0) {
+    if (drained && finalBgRem == 0) {
         delete installer;
+    } else if (!drained) {
+        Log("Shutdown: WebServer drain timed out; skipping Installer delete to avoid UAF");
     }
     if (netPoolId >= 0) {
         sceNetPoolDestroy(netPoolId);

@@ -14,10 +14,10 @@
 static constexpr int LANG_COUNT = (int)AppLanguage::COUNT;
 static std::atomic<int> s_currentLanguage((int)AppLanguage::English);
 static pthread_mutex_t s_locMutex = PTHREAD_MUTEX_INITIALIZER;
-static int s_savedThemeIdx = 0;  // STORM DAY default (STORM MONOLITH)
+static int s_savedThemeIdx = 2;  // STORM MIDNIGHT default (STORM PRISM 5.0.0, DEF-038)
 static int s_savedAccentIdx = 0; // Violet default
 #ifdef STORM_PRX_DAEMON
-static char s_savedThemeIdStr[64] = "day";
+static char s_savedThemeIdStr[64] = "midnight";
 #endif
 
 static const char* s_langCodes[LANG_COUNT] = {
@@ -437,7 +437,7 @@ static void PersistSettingsIniLocked() {
     int langIdx = s_currentLanguage.load(std::memory_order_relaxed);
     if (langIdx < 0 || langIdx >= LANG_COUNT) langIdx = (int)AppLanguage::English;
 #ifdef STORM_PRX_DAEMON
-    const char* themeIdStr = s_savedThemeIdStr[0] ? s_savedThemeIdStr : "day";
+    const char* themeIdStr = s_savedThemeIdStr[0] ? s_savedThemeIdStr : "midnight";
 #else
     const char* themeIdStr = UiRenderer_GetThemeId(s_savedThemeIdx);
 #endif
@@ -451,10 +451,10 @@ static void PersistSettingsIniLocked() {
 void Localization_Init() {
     pthread_mutex_lock(&s_locMutex);
     bool langRestored = false;
-    s_savedThemeIdx = 0;  // STORM DAY default
+    s_savedThemeIdx = 2;  // STORM MIDNIGHT default (DEF-038)
     s_savedAccentIdx = 0; // Violet default
 #ifdef STORM_PRX_DAEMON
-    strncpy(s_savedThemeIdStr, "day", sizeof(s_savedThemeIdStr) - 1);
+    strncpy(s_savedThemeIdStr, "midnight", sizeof(s_savedThemeIdStr) - 1);
     s_savedThemeIdStr[sizeof(s_savedThemeIdStr) - 1] = '\0';
 #endif
 
@@ -595,7 +595,7 @@ void Localization_SaveAppearance(int themeIdx, int accentIdx) {
     (void)themeIdx;
     (void)accentIdx;
 #else
-    if (themeIdx < 0 || themeIdx >= STORM_THEME_COUNT) themeIdx = 0;
+    if (themeIdx < 0 || themeIdx >= STORM_THEME_COUNT) themeIdx = 2;
     if (accentIdx < 0 || accentIdx >= STORM_ACCENT_COUNT) accentIdx = 0;
     pthread_mutex_lock(&s_locMutex);
     s_savedThemeIdx = themeIdx;

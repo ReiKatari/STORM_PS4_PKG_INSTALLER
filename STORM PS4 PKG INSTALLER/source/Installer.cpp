@@ -103,7 +103,10 @@ static int AcquireTasksFileLock(bool exclusive) {
     fl.l_start = 0;
     fl.l_len = 0;
     while (fcntl(fd, F_SETLKW, &fl) < 0) {
-        if (errno != EINTR) break;
+        if (errno != EINTR) {
+            close(fd);
+            return -1;
+        }
     }
 #else
     (void)exclusive;
@@ -156,6 +159,11 @@ extern "C" {
 
 static bool s_appInstUtilInitialized = false;
 static pthread_mutex_t s_appInstUtilMutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t s_appInstInstallMutex = PTHREAD_MUTEX_INITIALIZER;
+static std::atomic<int> s_appInstInFlight{0};
+static pthread_mutex_t s_tasksFileMutex = PTHREAD_MUTEX_INITIALIZER;
+static std::atomic<uint64_t> s_tasksPersistGen{0};
+static uint64_t s_tasksPersistedGen = 0;
 
 struct LncAppParam {
     uint32_t size;
@@ -481,7 +489,7 @@ void Installer::Term() {
 #endif
 #ifndef STORM_PRX_DAEMON
         pthread_mutex_lock(&s_appInstUtilMutex);
-        if (s_appInstUtilInitialized) {
+        if (s_appInstUtilInitialized && s_appInstInFlight.load(std::memory_order_acquire) == 0) {
             sceAppInstUtilTerminate();
             s_appInstUtilInitialized = false;
         }
@@ -500,43 +508,65 @@ void Installer::Term() {
 #endif
 }
 
-void Installer::SavePersistedTasksLocked() {
-    if (m_monitorMode) return;
-
-    PersistedBgftRecord* recs = (PersistedBgftRecord*)calloc(MAX_TASKS, sizeof(PersistedBgftRecord));
-    if (!recs) return;
-
-    int count = 0;
-    for (int i = 0; i < activeTaskCount && count < MAX_TASKS; i++) {
-        int tid = activeTaskIds[i];
-        if (tid < 0 || tid >= 10000) continue;
-        const char* st = g_taskStatus[i];
-        if (strstr(st, "Completed") || strstr(st, "Installed") || strstr(st, "Stopped") || strstr(st, "Err")) {
-            continue;
-        }
-        memset(&recs[count], 0, sizeof(PersistedBgftRecord));
-        recs[count].taskId = tid;
-        recs[count].totalSize = taskTotalSizes[i];
-        strncpy(recs[count].titleId, taskTitleIds[i], sizeof(recs[count].titleId) - 1);
-        strncpy(recs[count].contentId, taskContentIds[i], sizeof(recs[count].contentId) - 1);
-        strncpy(recs[count].category, taskCategories[i], sizeof(recs[count].category) - 1);
-        CopyUtf8Safe(recs[count].title, sizeof(recs[count].title), taskTitles[i]);
-        count++;
+void Installer::SavePersistedTasksAndUnlock() {
+    if (m_monitorMode) {
+        pthread_mutex_unlock(&mutex);
+        return;
     }
 
-    int lockFd = AcquireTasksFileLock(true);
-    if (count == 0) {
-        unlink(SPPI_TASKS_DAT_PATH);
-        ReleaseTasksFileLock(lockFd);
+    uint64_t myGen = s_tasksPersistGen.fetch_add(1, std::memory_order_acq_rel) + 1;
+    PersistedBgftRecord* recs = (PersistedBgftRecord*)calloc(MAX_TASKS, sizeof(PersistedBgftRecord));
+    int count = 0;
+    if (recs) {
+        for (int i = 0; i < activeTaskCount && count < MAX_TASKS; i++) {
+            int tid = activeTaskIds[i];
+            if (tid < 0 || tid >= 10000) continue;
+            const char* st = g_taskStatus[i];
+            if (strstr(st, "Completed") || strstr(st, "Installed") || strstr(st, "Stopped") || strstr(st, "Err")) {
+                continue;
+            }
+            memset(&recs[count], 0, sizeof(PersistedBgftRecord));
+            recs[count].taskId = tid;
+            recs[count].totalSize = taskTotalSizes[i];
+            strncpy(recs[count].titleId, taskTitleIds[i], sizeof(recs[count].titleId) - 1);
+            strncpy(recs[count].contentId, taskContentIds[i], sizeof(recs[count].contentId) - 1);
+            strncpy(recs[count].category, taskCategories[i], sizeof(recs[count].category) - 1);
+            CopyUtf8Safe(recs[count].title, sizeof(recs[count].title), taskTitles[i]);
+            count++;
+        }
+    }
+    // Release Installer::mutex BEFORE acquiring in-process + cross-process locks
+    pthread_mutex_unlock(&mutex);
+    if (!recs) return;
+
+    pthread_mutex_lock(&s_tasksFileMutex);
+    if (myGen < s_tasksPersistedGen) {
+        pthread_mutex_unlock(&s_tasksFileMutex);
         free(recs);
         return;
     }
 
-    char tmpPath[128];
-    snprintf(tmpPath, sizeof(tmpPath), "%s.%d.tmp", SPPI_TASKS_DAT_PATH, (int)getpid());
+    int lockFd = AcquireTasksFileLock(true);
+    if (lockFd < 0) {
+        pthread_mutex_unlock(&s_tasksFileMutex);
+        free(recs);
+        return;
+    }
+    if (count == 0) {
+        unlink(SPPI_TASKS_DAT_PATH);
+        s_tasksPersistedGen = myGen;
+        ReleaseTasksFileLock(lockFd);
+        pthread_mutex_unlock(&s_tasksFileMutex);
+        free(recs);
+        return;
+    }
+
+    char tmpPath[160];
+    snprintf(tmpPath, sizeof(tmpPath), "%s.%d.%llu.tmp", SPPI_TASKS_DAT_PATH, (int)getpid(), (unsigned long long)myGen);
     FILE* f = fopen(tmpPath, "wb");
     if (!f) {
         ReleaseTasksFileLock(lockFd);
+        pthread_mutex_unlock(&s_tasksFileMutex);
         free(recs);
         return;
     }
@@ -551,10 +581,12 @@ void Installer::SavePersistedTasksLocked() {
     fclose(f);
     if (ok) {
         rename(tmpPath, SPPI_TASKS_DAT_PATH);
+        s_tasksPersistedGen = myGen;
     } else {
         unlink(tmpPath);
     }
     ReleaseTasksFileLock(lockFd);
+    pthread_mutex_unlock(&s_tasksFileMutex);
     free(recs);
 }
 
@@ -639,8 +671,7 @@ void Installer::LoadPersistedTasks() {
     free(recs);
 
     pthread_mutex_lock(&mutex);
-    SavePersistedTasksLocked();
-    pthread_mutex_unlock(&mutex);
+    SavePersistedTasksAndUnlock();
     Log("LoadPersistedTasks: restored %d active BGFT tasks from %s", restored, SPPI_TASKS_DAT_PATH);
 }
 
@@ -762,6 +793,11 @@ void Installer::ReloadPersistedTasks() {
                 }
             }
             if (!found) {
+                // Keep recently completed/installed tasks visible in Monitor Mode until user clears finished tasks
+                const char* curSt = g_taskStatus[i];
+                if (strstr(curSt, "Completed") || strstr(curSt, "Installed")) {
+                    continue;
+                }
                 RemoveSlotLocked(tid);
             }
         }
@@ -844,15 +880,23 @@ void Installer::RemoveSlotLocked(int taskId) {
     activeTaskCount--;
 }
 
-int Installer::ReserveInstallSlot(const char* url, const char* defaultTitle, uint64_t senderSize, bool overwrite) {
+bool Installer::EvictOldestFinishedLocked() {
+    for (int ev = 0; ev < activeTaskCount; ev++) {
+        const char* st = g_taskStatus[ev];
+        if (strstr(st, "Completed") || strstr(st, "Installed") ||
+            strstr(st, "Stopped") || strstr(st, "Err")) {
+            RemoveSlotLocked(activeTaskIds[ev]);
+            return true;
+        }
+    }
+    return false;
+}
+
+int Installer::ReserveInstallSlot(const char* url, const char* defaultTitle, uint64_t senderSize, bool overwrite, bool* outIsNew) {
+    if (outIsNew) *outIsNew = false;
     if (!Storm_IsValidHttpUrl(url) || !initialized) return -1;
 
     pthread_mutex_lock(&mutex);
-    if (activeTaskCount >= MAX_TASKS) {
-        pthread_mutex_unlock(&mutex);
-        return -2;
-    }
-
     if (!overwrite) {
         for (int i = 0; i < activeTaskCount; i++) {
             if (taskUrls[i] && strcmp(taskUrls[i], url) == 0) {
@@ -867,6 +911,14 @@ int Installer::ReserveInstallSlot(const char* url, const char* defaultTitle, uin
         }
     }
 
+    if (activeTaskCount >= MAX_TASKS) {
+        if (!EvictOldestFinishedLocked() || activeTaskCount >= MAX_TASKS) {
+            pthread_mutex_unlock(&mutex);
+            return -2;
+        }
+    }
+
+    if (outIsNew) *outIsNew = true;
     int reservedTaskId = 80000 + (++s_pendingCounter);
     int idx = activeTaskCount;
     activeTaskIds[idx] = reservedTaskId;
@@ -949,8 +1001,10 @@ int Installer::ProcessReservedInstall(int reservedTaskId, const char* url, const
     if (strlen(category) == 0) {
         strcpy(category, smallFile ? "ac" : "gd");
     }
-    if (strcasestr_custom(url, "THEME") || (realTitle[0] && strcasestr_custom(realTitle, "THEME"))) {
-        strcpy(category, "THEME");
+    if (category[0] == '\0' || strcasecmp(category, "th") == 0) {
+        if (strcasestr_custom(url, "THEME") || (realTitle[0] && strcasestr_custom(realTitle, "THEME"))) {
+            strcpy(category, "THEME");
+        }
     }
 
     bool isPatch = (strcasecmp(category, "gp") == 0);
@@ -1138,8 +1192,7 @@ int Installer::ProcessReservedInstall(int reservedTaskId, const char* url, const
             g_taskSpeedEma[idx] = 0.0f;
             g_taskPrevBytes[idx] = 0;
             g_taskPrevTimeUs[idx] = sceKernelGetProcessTime();
-            SavePersistedTasksLocked();
-            pthread_mutex_unlock(&mutex);
+            SavePersistedTasksAndUnlock();
             return taskId;
         } else {
             pthread_mutex_lock(&s_bgftMutex);
@@ -1180,11 +1233,15 @@ int Installer::ProcessReservedInstall(int reservedTaskId, const char* url, const
             if (validHdr) {
                 pthread_mutex_lock(&s_appInstUtilMutex);
                 bool appInstReady = InitAppInstUtilLocked();
+                pthread_mutex_unlock(&s_appInstUtilMutex);
                 if (appInstReady) {
+                    s_appInstInFlight.fetch_add(1, std::memory_order_acq_rel);
+                    pthread_mutex_lock(&s_appInstInstallMutex);
                     sync();
                     res = sceAppInstUtilAppInstallPkg(localPath, NULL);
+                    pthread_mutex_unlock(&s_appInstInstallMutex);
+                    s_appInstInFlight.fetch_sub(1, std::memory_order_acq_rel);
                 }
-                pthread_mutex_unlock(&s_appInstUtilMutex);
                 if (appInstReady && res >= 0) {
                     int fakeId = 30000 + ((myIconId - 90000) % 49000);
                     pthread_mutex_lock(&mutex);
@@ -1222,9 +1279,10 @@ int Installer::ProcessReservedInstall(int reservedTaskId, const char* url, const
 }
 
 int Installer::Install(const char* url, const char* defaultTitle, uint64_t senderSize, bool overwrite) {
-    int slot = ReserveInstallSlot(url, defaultTitle, senderSize, overwrite);
+    bool isNew = false;
+    int slot = ReserveInstallSlot(url, defaultTitle, senderSize, overwrite, &isNew);
     if (slot < 0) return slot;
-    if (slot < 80000) return slot; // Duplicate existing task
+    if (!isNew) return slot; // Duplicate existing task (including in-flight >= 80000)
     return ProcessReservedInstall(slot, url, defaultTitle, senderSize, overwrite);
 }
 
@@ -1274,7 +1332,10 @@ int Installer::InstallLocalPkg(const char* localPath) {
     Storm_SanitizeTitle(displayTitle);
 
     pthread_mutex_lock(&mutex);
-    int localTaskId = 20000 + (++s_iconCounter);
+    int localTaskId = 20000 + ((++s_iconCounter) % 10000);
+    if (activeTaskCount >= MAX_TASKS) {
+        EvictOldestFinishedLocked();
+    }
     if (activeTaskCount < MAX_TASKS) {
         int idx = activeTaskCount++;
         activeTaskIds[idx] = localTaskId;
@@ -1309,12 +1370,17 @@ int Installer::InstallLocalPkg(const char* localPath) {
     Log("InstallLocalPkg: installing %s (taskId=%d size=%lld)", localPath, localTaskId, (long long)fsize);
     pthread_mutex_lock(&s_appInstUtilMutex);
     bool appInstOk = InitAppInstUtilLocked();
+    pthread_mutex_unlock(&s_appInstUtilMutex);
     int res = -5;
     if (appInstOk) {
+        // Release s_appInstUtilMutex across sync() and multi-minute sceAppInstUtilAppInstallPkg so query endpoints never stall!
+        s_appInstInFlight.fetch_add(1, std::memory_order_acq_rel);
+        pthread_mutex_lock(&s_appInstInstallMutex);
         sync();
         res = sceAppInstUtilAppInstallPkg(localPath, NULL);
+        pthread_mutex_unlock(&s_appInstInstallMutex);
+        s_appInstInFlight.fetch_sub(1, std::memory_order_acq_rel);
     }
-    pthread_mutex_unlock(&s_appInstUtilMutex);
     if (!appInstOk) {
         pthread_mutex_lock(&mutex);
         for (int i = 0; i < activeTaskCount; i++) {
@@ -1524,8 +1590,10 @@ int Installer::BuildAppDetailsJson(const char* titleId, char* outBuf, size_t buf
     if (title[0] == '\0') strncpy(title, tid, 127);
     if (ver[0] == '\0') strcpy(ver, "1.00");
 
-    char escTitle[256];
+    char escTitle[256], escTid[48], escVer[48];
     Storm_JsonEscape(title, escTitle, sizeof(escTitle));
+    Storm_JsonEscape(tid, escTid, sizeof(escTid));
+    Storm_JsonEscape(ver, escVer, sizeof(escVer));
     int64_t appSize = GetAppSize(titleId);
     if (appSize < 0) appSize = 0;
 
@@ -1533,12 +1601,12 @@ int Installer::BuildAppDetailsJson(const char* titleId, char* outBuf, size_t buf
     const size_t bodyLimit = (bufSize > 32) ? (bufSize - 32) : bufSize;
     Storm_AppendSnprintf(outBuf, bodyLimit, &pos,
         "{\"revision\":\"" APP_VERSION "\",\"app\":{\"titleId\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"sizeBytes\":%llu},\"components\":[",
-        tid, escTitle, ver, (unsigned long long)appSize);
+        escTid, escTitle, escVer, (unsigned long long)appSize);
 
     // Base game
     Storm_AppendSnprintf(outBuf, bodyLimit, &pos,
         "{\"kind\":\"game\",\"componentId\":\"%s\",\"title\":\"%s\",\"version\":\"%s\",\"sizeBytes\":%llu}",
-        tid, escTitle, ver, (unsigned long long)appSize);
+        escTid, escTitle, escVer, (unsigned long long)appSize);
 
     // Patch check
     char patchPath[256];
@@ -1559,11 +1627,12 @@ int Installer::BuildAppDetailsJson(const char* titleId, char* outBuf, size_t buf
             ReadAppMetaSfo(pSfo, NULL, 0, NULL, 0, NULL, 0, patchVer, sizeof(patchVer));
         }
     }
-    if (hasPatch && (size_t)pos + 160 < bodyLimit) {
-        const char* pv = patchVer[0] ? patchVer : ver;
+    if (hasPatch && (size_t)pos + 320 < bodyLimit) {
+        char escPv[64];
+        Storm_JsonEscape(patchVer[0] ? patchVer : ver, escPv, sizeof(escPv));
         Storm_AppendSnprintf(outBuf, bodyLimit, &pos,
             ",{\"kind\":\"patch\",\"componentId\":\"%s-PATCH\",\"title\":\"Update %s\",\"version\":\"%s\",\"sizeBytes\":0}",
-            tid, pv, pv);
+            escTid, escPv, escPv);
     }
 
     // DLCs scan
@@ -1718,9 +1787,10 @@ int Installer::PauseTask(int taskId) {
             g_taskStatus[upd][31] = '\0';
             g_taskSpeedEma[upd] = 0.0f;
             g_taskLastUpdate[upd] = (uint64_t)time(NULL);
-            SavePersistedTasksLocked();
+            SavePersistedTasksAndUnlock();
+        } else {
+            pthread_mutex_unlock(&mutex);
         }
-        pthread_mutex_unlock(&mutex);
     }
     return res;
 }
@@ -1745,9 +1815,10 @@ int Installer::ResumeTask(int taskId) {
             g_taskStatus[upd][31] = '\0';
             g_taskPrevTimeUs[upd] = sceKernelGetProcessTime();
             g_taskLastUpdate[upd] = (uint64_t)time(NULL);
-            SavePersistedTasksLocked();
+            SavePersistedTasksAndUnlock();
+        } else {
+            pthread_mutex_unlock(&mutex);
         }
-        pthread_mutex_unlock(&mutex);
     }
     return res;
 }
@@ -1779,9 +1850,10 @@ int Installer::StopTask(int taskId) {
             g_taskStatus[upd][31] = '\0';
             g_taskSpeedEma[upd] = 0.0f;
             g_taskLastUpdate[upd] = (uint64_t)time(NULL);
-            SavePersistedTasksLocked();
+            SavePersistedTasksAndUnlock();
+        } else {
+            pthread_mutex_unlock(&mutex);
         }
-        pthread_mutex_unlock(&mutex);
     }
     return res;
 }
@@ -1804,8 +1876,7 @@ int Installer::UnregisterTask(int taskId) {
     }
     pthread_mutex_lock(&mutex);
     RemoveSlotLocked(realId);
-    SavePersistedTasksLocked();
-    pthread_mutex_unlock(&mutex);
+    SavePersistedTasksAndUnlock();
     if (res < 0) lastError = res;
     return res;
 }
@@ -1821,8 +1892,8 @@ int Installer::ClearFinishedTasks() {
             removed++;
         }
     }
-    if (removed > 0) SavePersistedTasksLocked();
-    pthread_mutex_unlock(&mutex);
+    if (removed > 0) SavePersistedTasksAndUnlock();
+    else pthread_mutex_unlock(&mutex);
     Log("ClearFinishedTasks: removed %d slots", removed);
     return removed;
 }
@@ -1891,6 +1962,7 @@ bool Installer::GetTaskProgress(int taskId, InstallTask* outTask) {
     float storedProgress = 0.0f;
     char storedStatus[32] = {0};
     char storedTitleId[16] = {0};
+    char storedCat[8] = {0};
 
     pthread_mutex_lock(&mutex);
     internalIndex = ResolveSlotIndexLocked(taskId);
@@ -1902,6 +1974,7 @@ bool Installer::GetTaskProgress(int taskId, InstallTask* outTask) {
         storedProgress = g_taskProgress[internalIndex];
         strncpy(storedStatus, g_taskStatus[internalIndex], sizeof(storedStatus) - 1);
         strncpy(storedTitleId, taskTitleIds[internalIndex], sizeof(storedTitleId) - 1);
+        strncpy(storedCat, taskCategories[internalIndex], sizeof(storedCat) - 1);
     }
     pthread_mutex_unlock(&mutex);
     if (internalIndex < 0) return false;
@@ -1930,8 +2003,9 @@ bool Installer::GetTaskProgress(int taskId, InstallTask* outTask) {
                            strcmp(storedTitleId, "Unknown") != 0 &&
                            strcmp(storedTitleId, "LOCAL") != 0 &&
                            Storm_IsValidTitleId(storedTitleId));
-        bool completedByProgress = (storedProgress >= 0.995f);
-        bool completedByExists = (hasRealTid && AppExists(storedTitleId));
+        bool completedByProgress = (storedProgress >= 0.90f);
+        // Only treat AppExists() as completion for base games ("gd"); patches/DLC/themes must not match an installed base game
+        bool completedByExists = (hasRealTid && strcasecmp(storedCat, "gd") == 0 && AppExists(storedTitleId));
         if (res == (int)0x80990088 && (completedByProgress || completedByExists)) {
             outTask->taskId = realId;
             outTask->reservedTaskId = resId;
@@ -1952,9 +2026,11 @@ bool Installer::GetTaskProgress(int taskId, InstallTask* outTask) {
                 strncpy(g_taskStatus[upd], "Completed", 31);
                 g_taskStatus[upd][31] = '\0';
                 g_taskLastUpdate[upd] = (uint64_t)time(NULL);
-                if (!wasAlreadyDone) SavePersistedTasksLocked();
+                if (!wasAlreadyDone) SavePersistedTasksAndUnlock();
+                else pthread_mutex_unlock(&mutex);
+            } else {
+                pthread_mutex_unlock(&mutex);
             }
-            pthread_mutex_unlock(&mutex);
             return true;
         }
         lastError = res;
@@ -2068,9 +2144,11 @@ bool Installer::GetTaskProgress(int taskId, InstallTask* outTask) {
         strncpy(g_taskStatus[upd], outTask->status, 31);
         g_taskStatus[upd][31] = '\0';
         g_taskLastUpdate[upd] = (uint64_t)time(NULL);
-        if (becameCompleted) SavePersistedTasksLocked();
+        if (becameCompleted) SavePersistedTasksAndUnlock();
+        else pthread_mutex_unlock(&mutex);
+    } else {
+        pthread_mutex_unlock(&mutex);
     }
-    pthread_mutex_unlock(&mutex);
     return true;
 }
 

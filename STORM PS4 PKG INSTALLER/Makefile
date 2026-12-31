@@ -1,7 +1,7 @@
 # Package metadata
 TITLE       := STORM PS4 PKG INSTALLER
-VERSION     := 2.2.0
-SFO_VER     := 02.20
+VERSION     := 2.3.0
+SFO_VER     := 02.30
 TITLE_ID    := SPPI01313
 CONTENT_ID  := IV0000-SPPI01313_00-STORMPKGINSTALL0
 
@@ -15,7 +15,7 @@ CPPFILES    := source/minimal_main.cpp source/UiRenderer.cpp source/Localization
 OBJS        := $(patsubst source/%.cpp, $(INTDIR)/%.o, $(CPPFILES))
 
 CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -DAPP_VERSION=\"$(VERSION)\" -funwind-tables -c -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include
-CXXFLAGS    := $(CFLAGS) -isystem $(TOOLCHAIN)/include/c++/v1
+CXXFLAGS    := -std=c++17 $(CFLAGS) -isystem $(TOOLCHAIN)/include/c++/v1
 LINK_SCRIPT := $(if $(wildcard $(TOOLCHAIN)/link.x),$(TOOLCHAIN)/link.x,link.x)
 LDFLAGS     := -m elf_x86_64 -pie --script $(LINK_SCRIPT) --eh-frame-hdr -L$(TOOLCHAIN)/lib $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 

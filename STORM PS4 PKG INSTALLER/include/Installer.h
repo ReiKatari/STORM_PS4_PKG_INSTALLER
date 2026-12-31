@@ -62,7 +62,8 @@ private:
     int ResolveSlotIndexLocked(int anyTaskId);
     int ResolveRealTaskId(int anyTaskId);
     void RemoveSlotLocked(int taskId);
-    void SavePersistedTasksLocked();
+    bool EvictOldestFinishedLocked();
+    void SavePersistedTasksAndUnlock();
     void LoadPersistedTasks();
 
 public:
@@ -80,7 +81,7 @@ public:
     int InstallLocalPkg(const char* localPath);
 
     // Non-blocking async install (reserve slot in <1ms, execute I/O on worker thread)
-    int ReserveInstallSlot(const char* url, const char* defaultTitle, uint64_t senderSize, bool overwrite = false);
+    int ReserveInstallSlot(const char* url, const char* defaultTitle, uint64_t senderSize, bool overwrite = false, bool* outIsNew = NULL);
     int ProcessReservedInstall(int reservedTaskId, const char* url, const char* defaultTitle, uint64_t senderSize, bool overwrite = false);
 
     // Task management - RPI + STORM compatible API

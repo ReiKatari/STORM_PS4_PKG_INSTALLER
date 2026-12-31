@@ -6,7 +6,7 @@ VERSION_RAW := $(strip $(shell powershell -NoProfile -Command "Select-String -Pa
 else
 VERSION_RAW := $(strip $(shell sed -n 's/^VERSION[[:space:]]*:=[[:space:]]*//p' ../Makefile 2>/dev/null | head -n1 | tr -d ' \r'))
 endif
-VERSION     ?= $(if $(VERSION_RAW),$(VERSION_RAW),2.2.0)
+VERSION     ?= $(if $(VERSION_RAW),$(VERSION_RAW),2.3.0)
 
 TOOLCHAIN   := $(OO_PS4_TOOLCHAIN)
 GOLDHEN_SDK ?= $(HOME)/GoldHEN_Plugins_SDK

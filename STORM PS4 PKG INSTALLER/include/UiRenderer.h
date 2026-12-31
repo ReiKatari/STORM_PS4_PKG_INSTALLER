@@ -108,6 +108,7 @@ const char* UiRenderer_GetThemeId(int themeIndex);
 int UiRenderer_FindThemeIndex(const char* idOrName);
 uint32_t* UiRenderer_BuildPrebakedBackground(PNG* bgPng, const UiTheme* theme);
 void UiRenderer_FormatSizeCompact(uint64_t bytes, char* out, size_t outSize);
+void UiRenderer_PruneIconFailCache(const InstallTask* tasks, int taskCount);
 void UiRenderer_RenderFrame(
     Scene2D* scene,
     const UiFonts* fonts,

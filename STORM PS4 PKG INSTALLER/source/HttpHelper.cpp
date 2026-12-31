@@ -416,10 +416,11 @@ bool HttpHelper_DownloadRange(const char* url, int64_t offset, int size, void* b
     }
 
     int32_t statusCode = 0;
-    bool statusOk = true;
+    bool statusOk = false;
     if (sceHttpGetStatusCode(reqId, &statusCode) >= 0) {
-        if (statusCode < 200 || statusCode >= 300) statusOk = false;
-        else if (offset > 0 && statusCode != 206) statusOk = false;
+        if (statusCode >= 200 && statusCode < 300) {
+            statusOk = (offset == 0 || statusCode == 206);
+        }
     }
     if (!statusOk) {
         sceHttpDeleteRequest(reqId);
