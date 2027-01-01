@@ -469,13 +469,12 @@ static void DrawHeader(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, 
 
     int titleMaxW = 368;
     fonts->header->DrawTextClipped(scene, 48, 20, titleMaxW, Loc(STR_APP_TITLE), th->text);
-    // Law 84 / Law 89: visible clean semver badge (no leading v) + STORM PRISM design-system badge
+    // DEF-045: clean semver badge immediately right of title (no STORM PRISM badge in main header)
     int titleW = fonts->header->GetTextWidth(Loc(STR_APP_TITLE));
     if (titleW > titleMaxW) titleW = titleMaxW;
     int badgeX = 48 + titleW + 12;
     if (badgeX > 426) badgeX = 426;
     DrawJewelPill(scene, fonts->small, badgeX, 26, 68, 26, Color(51, 65, 85, 255), Color(30, 41, 59, 255), APP_VERSION);
-    DrawJewelPill(scene, fonts->small, badgeX + 74, 26, 134, 26, Color(109, 40, 217, 255), Color(79, 70, 229, 255), "STORM PRISM");
 
     // Live localized APU / SoC Temperature Readout with colored indicator dot + WCAG contrast on light themes
     char cpuBuf[16], socBuf[16], tempLine[96];
@@ -567,43 +566,54 @@ static void DrawHeader(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, 
     fonts->bold->DrawText(scene, barX + barW + 10, 72, pctStr, th->text);
 }
 
-// STORM PRISM 5.0.0: Volumetric crystal-framed 22x22 tab icons (0=Queue, 1=USB, 2=Catalog)
-static void DrawPrismGlyphIcon(Scene2D* scene, int x, int y, int sz, int iconKind, const UiTheme* th) {
+// STORM MONOLITH studio_3d: Unboxed volumetric 22x22 tab icons (0=Queue, 1=USB, 2=Catalog)
+static void DrawMonolithStudio3DIcon(Scene2D* scene, int x, int y, int sz, int iconKind, const UiTheme* th) {
     if (!scene || !th || sz < 16) return;
-    Color accent = (iconKind == 0) ? th->icoCyan : (iconKind == 1 ? th->icoAmber : th->icoViolet);
-    Color rimHi = th->isLight ? Color(255, 255, 255, 240) : Color(255, 255, 255, 136);
-    Color boxBg = th->isLight ? Color(241, 245, 249, 240) : Color(12, 16, 36, 224);
-    scene->DrawRoundedRect(x, y, sz, sz, 5, boxBg);
-    // Faceted translucent diagonal sheen (crystal bevel)
-    scene->DrawRectangle(x + 2, y + 2, sz - 4, 2, Color(accent.r, accent.g, accent.b, 120));
-    scene->DrawRectangle(x + 2, y + 2, (sz - 4) / 2, (sz - 4) / 2, Color(accent.r, accent.g, accent.b, 48));
-    scene->DrawRoundedOutline(x, y, sz, sz, 5, 1, accent);
-    scene->DrawRectangle(x + 5, y, sz - 10, 1, rimHi);
+    Color shCol = Color(2, 6, 23, th->isLight ? 52 : 110);
+    Color specCol = Color(255, 255, 255, th->isLight ? 210 : 128);
 
     if (iconKind == 0) {
-        // Queue: 3 centered horizontal bars + emerald indicator dot (symmetric within 22x22)
-        scene->DrawRectangle(x + 5, y + 6, sz - 10, 2, th->icoCyan);
-        scene->DrawRectangle(x + 5, y + 10, sz - 10, 2, th->icoSky);
-        scene->DrawRectangle(x + 5, y + 14, sz - 10, 2, th->icoEmerald);
+        // Queue: 3 unboxed sculpted 3D progress bars (cyan, sky, emerald) with drop shadow + top sheen
+        int bw = sz - 4;
+        int bx = x + 2;
+        scene->DrawRoundedRect(bx, y + 4, bw, 4, 2, shCol);
+        scene->DrawRoundedRect(bx, y + 3, bw, 4, 2, th->icoCyan);
+        scene->DrawRectangle(bx + 2, y + 3, bw - 4, 1, specCol);
+
+        scene->DrawRoundedRect(bx, y + 10, bw, 4, 2, shCol);
+        scene->DrawRoundedRect(bx, y + 9, bw, 4, 2, th->icoSky);
+        scene->DrawRectangle(bx + 2, y + 9, bw - 4, 1, specCol);
+
+        scene->DrawRoundedRect(bx, y + 16, bw, 4, 2, shCol);
+        scene->DrawRoundedRect(bx, y + 15, bw, 4, 2, th->icoEmerald);
+        scene->DrawRectangle(bx + 2, y + 15, bw - 4, 1, specCol);
     } else if (iconKind == 1) {
-        // USB: centered metallic connector + dual pins + amber body + emerald LED
-        scene->DrawRoundedRect(x + 6, y + 4, sz - 12, 6, 1, th->icoAmber);
-        scene->DrawRectangle(x + 8, y + 6, 2, 2, Color(15, 23, 42, 220));
-        scene->DrawRectangle(x + sz - 10, y + 6, 2, 2, Color(15, 23, 42, 220));
-        scene->DrawRoundedRect(x + 5, y + 10, sz - 10, sz - 14, 2, th->icoOrange);
-        scene->DrawRectangle(x + (sz - 4) / 2, y + 13, 4, 2, th->icoEmerald);
+        // USB: unboxed 3D metallic amber connector + dual pins + sculpted orange body + emerald LED
+        scene->DrawRoundedRect(x + 5, y + 3, sz - 10, 7, 1, shCol);
+        scene->DrawRoundedRect(x + 5, y + 2, sz - 10, 7, 1, th->icoAmber);
+        scene->DrawRectangle(x + 6, y + 2, sz - 12, 1, specCol);
+        scene->DrawRectangle(x + 7, y + 4, 2, 3, Color(15, 23, 42, 225));
+        scene->DrawRectangle(x + sz - 9, y + 4, 2, 3, Color(15, 23, 42, 225));
+        scene->DrawRoundedRect(x + 3, y + 10, sz - 6, sz - 11, 3, shCol);
+        scene->DrawRoundedRect(x + 3, y + 9, sz - 6, sz - 11, 3, th->icoOrange);
+        scene->DrawRectangle(x + 5, y + 9, sz - 10, 1, specCol);
+        scene->DrawRoundedRect(x + (sz - 6) / 2, y + 13, 6, 3, 1, th->icoEmerald);
     } else {
-        // Catalog: exact symmetric 2x2 faceted crystal tiles (4+6+2+6+4 = 22)
-        int tile = (sz - 10) / 2;
-        if (tile < 4) tile = 4;
-        int x1 = x + 4;
-        int x2 = x + sz - 4 - tile;
-        int y1 = y + 4;
-        int y2 = y + sz - 4 - tile;
-        scene->DrawRoundedRect(x1, y1, tile, tile, 1, th->icoViolet);
-        scene->DrawRoundedRect(x2, y1, tile, tile, 1, th->icoSky);
-        scene->DrawRoundedRect(x1, y2, tile, tile, 1, th->icoCyan);
-        scene->DrawRoundedRect(x2, y2, tile, tile, 1, th->icoEmerald);
+        // Catalog: unboxed symmetric 2x2 sculpted volumetric 3D tiles (2+8+2+8+2 = 22)
+        int tile = (sz - 6) / 2;
+        if (tile < 6) tile = 6;
+        int x1 = x + 2;
+        int x2 = x + sz - 2 - tile;
+        int y1 = y + 2;
+        int y2 = y + sz - 2 - tile;
+        Color c[4] = { th->icoViolet, th->icoSky, th->icoCyan, th->icoEmerald };
+        int px[4] = { x1, x2, x1, x2 };
+        int py[4] = { y1, y1, y2, y2 };
+        for (int i = 0; i < 4; i++) {
+            scene->DrawRoundedRect(px[i], py[i] + 1, tile, tile, 2, shCol);
+            scene->DrawRoundedRect(px[i], py[i], tile, tile, 2, c[i]);
+            scene->DrawRectangle(px[i] + 2, py[i], tile - 4, 1, specCol);
+        }
     }
 }
 
@@ -615,8 +625,8 @@ static void DrawTabBar(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, 
         int tx = 48 + t * (tabW + tabGap);
         bool active = (t == st->activeTab);
         DrawMonolithPanel(scene, tx, tabY, tabW, tabH, 6, active ? th->rowSel : th->rowBg, active, th);
-        // STORM PRISM 5.0.0 volumetric crystal icon per tab (>=6px gap before label)
-        DrawPrismGlyphIcon(scene, tx + 12, tabY + (tabH - 22) / 2, 22, t, th);
+        // STORM MONOLITH studio_3d unboxed volumetric icon per tab (>=6px gap before label)
+        DrawMonolithStudio3DIcon(scene, tx + 12, tabY + (tabH - 22) / 2, 22, t, th);
         char tl[96];
         snprintf(tl, sizeof(tl), "%s (%d)", tabLabels[t], tabCounts[t]);
         fonts->bold->DrawTextClipped(scene, tx + 42, tabY + 10, tabW - 54, tl, th->text);
