@@ -98,7 +98,7 @@ enum StringId {
     STR_COUNT
 };
 
-// Initialize localization and persisted STORM MONOLITH appearance settings (call AFTER SystemService is loaded)
+// Initialize localization and persisted STORM PRISM appearance settings (call AFTER SystemService is loaded)
 void Localization_Init();
 
 AppLanguage Localization_GetLanguage();

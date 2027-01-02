@@ -566,7 +566,7 @@ static void DrawHeader(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, 
     fonts->bold->DrawText(scene, barX + barW + 10, 72, pctStr, th->text);
 }
 
-// STORM MONOLITH studio_3d: Unboxed volumetric 22x22 tab icons (0=Queue, 1=USB, 2=Catalog)
+// STORM PRISM sculpted_toy_hd: Unboxed volumetric 22x22 tab icons (0=Queue, 1=USB, 2=Catalog)
 static void DrawMonolithStudio3DIcon(Scene2D* scene, int x, int y, int sz, int iconKind, const UiTheme* th) {
     if (!scene || !th || sz < 16) return;
     Color shCol = Color(2, 6, 23, th->isLight ? 52 : 110);
@@ -625,7 +625,7 @@ static void DrawTabBar(Scene2D* scene, const UiFonts* fonts, const UiTheme* th, 
         int tx = 48 + t * (tabW + tabGap);
         bool active = (t == st->activeTab);
         DrawMonolithPanel(scene, tx, tabY, tabW, tabH, 6, active ? th->rowSel : th->rowBg, active, th);
-        // STORM MONOLITH studio_3d unboxed volumetric icon per tab (>=6px gap before label)
+        // STORM PRISM sculpted_toy_hd unboxed volumetric icon per tab (>=6px gap before label)
         DrawMonolithStudio3DIcon(scene, tx + 12, tabY + (tabH - 22) / 2, 22, t, th);
         char tl[96];
         snprintf(tl, sizeof(tl), "%s (%d)", tabLabels[t], tabCounts[t]);
